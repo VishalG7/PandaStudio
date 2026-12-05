@@ -3,8 +3,12 @@ from pathlib import Path
 from datetime import datetime
 import json
 import os
+import re
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 import webbrowser
 
 # Ensure UTF-8 output encoding on Windows consoles to prevent cp1252 / charmap crashes
@@ -19,10 +23,6 @@ if hasattr(sys.stderr, "reconfigure"):
     except Exception:
         pass
 
-DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 6700
-DEFAULT_MAX_BACKUPS = 5
-
 # When packaged by PyInstaller into a standalone executable, assets are in sys._MEIPASS
 # while user data (backups, logs, config) lives in the directory containing the executable.
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -35,21 +35,63 @@ else:
     BUNDLE_DIR = Path(__file__).resolve().parent
     EXE_DIR = BUNDLE_DIR
 
+
+def load_properties_file(prop_path):
+    """Parse a standard key=value .properties file (ignoring # / ; comments)."""
+    props = {}
+    if not prop_path or not prop_path.exists():
+        return props
+    try:
+        for raw_line in prop_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or line.startswith(";"):
+                continue
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            props[key.strip()] = val.strip()
+    except Exception as e:
+        print(f"[Config Warning] Could not parse {prop_path.name}: {e}")
+    return props
+
+
+def _resolve_dir_prop(raw_val):
+    val = (raw_val or "").strip()
+    if not val:
+        raise RuntimeError("Missing required directory property in panda.properties")
+    p = Path(val)
+    return p if p.is_absolute() else (EXE_DIR / p)
+
+
+def _parse_int_list_prop(raw_val):
+    return [int(p.strip()) for p in str(raw_val or "").split(",") if p.strip()]
+
+
+PROPERTIES_FILE = EXE_DIR / "panda.properties"
+_STARTUP_PROPS = load_properties_file(
+    PROPERTIES_FILE if PROPERTIES_FILE.exists() else (BUNDLE_DIR / "panda.properties")
+)
+
 BASE_DIR = EXE_DIR
-BACKUP_DIR = EXE_DIR / "backups"
-LOGS_DIR = BACKUP_DIR / "logs"
-AUDIO_DIR = EXE_DIR / "audio"
-SUBTITLES_DIR = EXE_DIR / "subtitles"
+BACKUP_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.backup_dir"))
+LOGS_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.logs_dir"))
+AUDIO_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.audio_dir"))
+SUBTITLES_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.subtitles_dir"))
 CONFIG_FILE = EXE_DIR / "config.json"
 
 # Ensure runtime directories exist
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 SUBTITLES_DIR.mkdir(parents=True, exist_ok=True)
 
-# Active host and port (configurable via CLI, ENV, or config.json)
-CURRENT_HOST = DEFAULT_HOST
-CURRENT_PORT = DEFAULT_PORT
-MAX_BACKUP_FILES = DEFAULT_MAX_BACKUPS
+# Active host, port, and runtime configurables (loaded from panda.properties, overridden by ENV/CLI)
+CURRENT_HOST = _STARTUP_PROPS.get("server.host")
+CURRENT_PORT = int(_STARTUP_PROPS["server.port"]) if _STARTUP_PROPS.get("server.port") else None
+MAX_BACKUP_FILES = int(_STARTUP_PROPS["storage.max_backup_files"]) if _STARTUP_PROPS.get("storage.max_backup_files") else None
+FALLBACK_PORTS = _parse_int_list_prop(_STARTUP_PROPS.get("server.fallback_ports"))
+YT_COMMENTS_MAX_RESULTS = int(_STARTUP_PROPS["youtube.comments_max_results"]) if _STARTUP_PROPS.get("youtube.comments_max_results") else None
+YT_RECENT_VIDEOS_MAX_RESULTS = int(_STARTUP_PROPS["youtube.recent_videos_max_results"]) if _STARTUP_PROPS.get("youtube.recent_videos_max_results") else None
+YT_RYD_TIMEOUT_SECONDS = int(_STARTUP_PROPS["youtube.ryd_timeout_seconds"]) if _STARTUP_PROPS.get("youtube.ryd_timeout_seconds") else None
+PROP_YOUTUBE_API_KEY = _STARTUP_PROPS.get("youtube.api_key", "")
 
 
 _WHISPER_MODELS = {}
@@ -259,6 +301,12 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
             self.handle_srt_save()
         elif clean_path == "/api/srt/delete":
             self.handle_srt_delete()
+        elif clean_path == "/api/yt/config":
+            self.handle_save_yt_config()
+        elif clean_path == "/api/yt/info":
+            self.handle_yt_info()
+        elif clean_path == "/api/timers":
+            self.handle_save_timers()
         else:
             self.send_json_response({"success": False, "error": f"Endpoint not found: {clean_path}"}, 404)
 
@@ -477,6 +525,12 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
             return
         elif clean_path == "/api/srt/progress":
             self.handle_get_srt_progress()
+            return
+        elif clean_path == "/api/yt/config":
+            self.handle_get_yt_config()
+            return
+        elif clean_path == "/api/timers":
+            self.handle_get_timers()
             return
         if clean_path.startswith("/subtitles/"):
             self.handle_srt_download()
@@ -1177,22 +1231,523 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
                         pass
 
 
+    def _read_config_dict(self):
+        if CONFIG_FILE.exists():
+            try:
+                return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {}
+
+    def _mask_api_key(self, key):
+        key = str(key or "").strip()
+        if not key:
+            return ""
+        if len(key) <= 8:
+            return "*" * len(key)
+        return f"{key[:4]}...{key[-4:]}"
+
+    def handle_get_timers(self):
+        cfg = self._read_config_dict()
+        timers = cfg.get("timers")
+        if not isinstance(timers, list):
+            timers = []
+        self.send_json_response({
+            "success": True,
+            "timers": timers[:3]
+        })
+
+    def handle_save_timers(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body.decode("utf-8"))
+            timers = payload.get("timers")
+            if not isinstance(timers, list):
+                timers = []
+            cleaned = []
+            for t in timers[:3]:
+                if not isinstance(t, dict):
+                    continue
+                cleaned.append({
+                    "id": str(t.get("id") or ""),
+                    "name": str(t.get("name") or "")[:10],
+                    "startTime": str(t.get("startTime") or "05:42"),
+                    "intervalHours": float(t.get("intervalHours") or 1),
+                    "anchorTs": int(t["anchorTs"]) if t.get("anchorTs") is not None else None
+                })
+            cfg = self._read_config_dict()
+            cfg["timers"] = cleaned
+            CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            self.send_json_response({
+                "success": True,
+                "timers": cleaned
+            })
+        except Exception as e:
+            self.send_json_response({"success": False, "error": str(e)}, 500)
+
+    def handle_get_yt_config(self):
+        cfg = self._read_config_dict()
+        key = str(
+            PROP_YOUTUBE_API_KEY
+            or cfg.get("youtube_api_key")
+            or os.environ.get("YOUTUBE_API_KEY")
+            or ""
+        ).strip()
+        self.send_json_response({
+            "success": True,
+            "hasApiKey": bool(key),
+            "maskedKey": self._mask_api_key(key)
+        })
+
+    def handle_save_yt_config(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body.decode("utf-8"))
+            api_key = str(payload.get("apiKey") or "").strip()
+
+            cfg = self._read_config_dict()
+            if api_key:
+                cfg["youtube_api_key"] = api_key
+            else:
+                cfg.pop("youtube_api_key", None)
+
+            CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            self.send_json_response({
+                "success": True,
+                "hasApiKey": bool(api_key),
+                "maskedKey": self._mask_api_key(api_key)
+            })
+        except Exception as e:
+            self.send_json_response({"success": False, "error": str(e)}, 500)
+
+    @staticmethod
+    def _extract_youtube_video_id(raw_url):
+        text = str(raw_url or "").strip()
+        if not text:
+            return None
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
+            return text
+        if not re.match(r"^https?://", text, re.IGNORECASE):
+            text = "https://" + text
+        try:
+            parsed = urllib.parse.urlparse(text)
+        except Exception:
+            return None
+        host = (parsed.hostname or "").lower()
+        path = parsed.path or ""
+        if host in ("youtu.be", "www.youtu.be"):
+            seg = path.lstrip("/").split("/")[0]
+            if re.fullmatch(r"[A-Za-z0-9_-]{11}", seg):
+                return seg
+        if "youtube.com" in host or "youtube-nocookie.com" in host:
+            qs = urllib.parse.parse_qs(parsed.query)
+            if "v" in qs and qs["v"]:
+                cand = qs["v"][0].strip()
+                if re.fullmatch(r"[A-Za-z0-9_-]{11}", cand):
+                    return cand
+            m = re.match(r"^/(?:shorts|embed|v|live)/([A-Za-z0-9_-]{11})", path)
+            if m:
+                return m.group(1)
+        m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})", text)
+        return m.group(1) if m else None
+
+    @staticmethod
+    def _parse_iso8601_duration(iso_str):
+        if not iso_str:
+            return {"seconds": 0, "formatted": "0:00"}
+        m = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", str(iso_str).strip())
+        if not m:
+            return {"seconds": 0, "formatted": str(iso_str)}
+        h = int(m.group(1) or 0)
+        mins = int(m.group(2) or 0)
+        secs = int(m.group(3) or 0)
+        total = h * 3600 + mins * 60 + secs
+        if h > 0:
+            formatted = f"{h}:{mins:02d}:{secs:02d}"
+        else:
+            formatted = f"{mins}:{secs:02d}"
+        return {"seconds": total, "formatted": formatted}
+
+    @staticmethod
+    def _format_seconds_duration(total_seconds):
+        try:
+            total = max(0, int(float(total_seconds)))
+        except Exception:
+            return "0:00"
+        h = total // 3600
+        m = (total % 3600) // 60
+        s = total % 60
+        return f"{h}:{m:02d}:{s:02d}" if h > 0 else f"{m}:{s:02d}"
+
+    @staticmethod
+    def _fetch_url_text(url, timeout=15):
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                "Accept-Language": "en-US,en;q=0.9"
+            }
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+
+    @staticmethod
+    def _fetch_ryd_dislikes(video_id):
+        try:
+            url = f"https://returnyoutubedislikeapi.com/votes?videoId={urllib.parse.quote(video_id)}"
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "PandaStudio/1.0", "Accept": "application/json"}
+            )
+            with urllib.request.urlopen(req, timeout=YT_RYD_TIMEOUT_SECONDS) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return {
+                "dislikeCount": data.get("dislikes"),
+                "rydLikes": data.get("likes"),
+                "rydRating": data.get("rating")
+            }
+        except Exception:
+            return {"dislikeCount": None, "rydLikes": None, "rydRating": None}
+
+    def handle_yt_info(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body.decode("utf-8"))
+            raw_url = str(payload.get("url") or "").strip()
+            video_id = self._extract_youtube_video_id(raw_url)
+            if not video_id:
+                self.send_json_response({"success": False, "error": "Invalid YouTube URL or Video ID."}, 400)
+                return
+
+            cfg = self._read_config_dict()
+            api_key = str(
+                payload.get("apiKey")
+                or PROP_YOUTUBE_API_KEY
+                or cfg.get("youtube_api_key")
+                or os.environ.get("YOUTUBE_API_KEY")
+                or ""
+            ).strip()
+
+            watch_url = f"https://www.youtube.com/watch?v={video_id}"
+            embed_url = f"https://www.youtube.com/embed/{video_id}"
+
+            if api_key:
+                params = urllib.parse.urlencode({
+                    "part": "snippet,contentDetails,statistics,status,topicDetails,recordingDetails,liveStreamingDetails,localizations",
+                    "id": video_id,
+                    "key": api_key
+                })
+                api_url = f"https://www.googleapis.com/youtube/v3/videos?{params}"
+                try:
+                    raw_text = self._fetch_url_text(api_url)
+                    yt_data = json.loads(raw_text)
+                except urllib.error.HTTPError as he:
+                    err_body = he.read().decode("utf-8", errors="replace")
+                    err_msg = f"YouTube API HTTP {he.code}"
+                    try:
+                        err_json = json.loads(err_body)
+                        err_msg = err_json.get("error", {}).get("message") or err_msg
+                    except Exception:
+                        pass
+                    self.send_json_response({"success": False, "error": err_msg}, he.code if 400 <= he.code < 600 else 502)
+                    return
+
+                items = yt_data.get("items") or []
+                if not items:
+                    self.send_json_response({"success": False, "error": f"No video found for ID '{video_id}' (it may be private or deleted)."}, 404)
+                    return
+
+                item = items[0]
+                snippet = item.get("snippet") or {}
+                content = item.get("contentDetails") or {}
+                stats = item.get("statistics") or {}
+                status = item.get("status") or {}
+                topics = item.get("topicDetails") or {}
+                recording = item.get("recordingDetails") or {}
+                live_details = item.get("liveStreamingDetails") or {}
+                localizations = item.get("localizations") or {}
+                dur = self._parse_iso8601_duration(content.get("duration"))
+
+                # Fetch channel details + uploads playlist (non-fatal)
+                channel_info = {
+                    "id": snippet.get("channelId") or "",
+                    "title": snippet.get("channelTitle") or "",
+                    "url": f"https://www.youtube.com/channel/{snippet.get('channelId')}" if snippet.get("channelId") else ""
+                }
+                uploads_playlist_id = ""
+                if snippet.get("channelId"):
+                    try:
+                        ch_params = urllib.parse.urlencode({
+                            "part": "snippet,statistics,contentDetails",
+                            "id": snippet["channelId"],
+                            "key": api_key
+                        })
+                        ch_data = json.loads(self._fetch_url_text(f"https://www.googleapis.com/youtube/v3/channels?{ch_params}", timeout=10))
+                        ch_items = ch_data.get("items") or []
+                        if ch_items:
+                            ch = ch_items[0]
+                            ch_snip = ch.get("snippet") or {}
+                            ch_stats = ch.get("statistics") or {}
+                            ch_thumbs = ch_snip.get("thumbnails") or {}
+                            uploads_playlist_id = ((ch.get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads") or ""
+                            channel_info.update({
+                                "customUrl": ch_snip.get("customUrl") or "",
+                                "description": ch_snip.get("description") or "",
+                                "country": ch_snip.get("country") or "",
+                                "publishedAt": ch_snip.get("publishedAt") or "",
+                                "thumbnail": (ch_thumbs.get("high") or ch_thumbs.get("medium") or ch_thumbs.get("default") or {}).get("url", ""),
+                                "subscriberCount": ch_stats.get("subscriberCount"),
+                                "hiddenSubscriberCount": bool(ch_stats.get("hiddenSubscriberCount")),
+                                "videoCount": ch_stats.get("videoCount"),
+                                "viewCount": ch_stats.get("viewCount")
+                            })
+                    except Exception:
+                        pass
+
+                # Fetch category name (non-fatal)
+                category_id = snippet.get("categoryId") or ""
+                category_name = ""
+                if category_id:
+                    try:
+                        cat_params = urllib.parse.urlencode({
+                            "part": "snippet",
+                            "id": category_id,
+                            "key": api_key
+                        })
+                        cat_data = json.loads(self._fetch_url_text(f"https://www.googleapis.com/youtube/v3/videoCategories?{cat_params}", timeout=8))
+                        cat_items = cat_data.get("items") or []
+                        if cat_items:
+                            category_name = (cat_items[0].get("snippet") or {}).get("title") or ""
+                    except Exception:
+                        pass
+
+                # Fetch top comments (non-fatal)
+                top_comments = []
+                comments_disabled = False
+                try:
+                    cm_params = urllib.parse.urlencode({
+                        "part": "snippet",
+                        "videoId": video_id,
+                        "order": "relevance",
+                        "maxResults": YT_COMMENTS_MAX_RESULTS,
+                        "textFormat": "plainText",
+                        "key": api_key
+                    })
+                    cm_data = json.loads(self._fetch_url_text(f"https://www.googleapis.com/youtube/v3/commentThreads?{cm_params}", timeout=10))
+                    for c_item in (cm_data.get("items") or []):
+                        top_snip = ((c_item.get("snippet") or {}).get("topLevelComment") or {}).get("snippet") or {}
+                        top_comments.append({
+                            "author": top_snip.get("authorDisplayName") or "User",
+                            "authorAvatar": top_snip.get("authorProfileImageUrl") or "",
+                            "authorChannelUrl": top_snip.get("authorChannelUrl") or "",
+                            "text": top_snip.get("textDisplay") or "",
+                            "likeCount": top_snip.get("likeCount") or 0,
+                            "publishedAt": top_snip.get("publishedAt") or "",
+                            "replyCount": (c_item.get("snippet") or {}).get("totalReplyCount") or 0
+                        })
+                except urllib.error.HTTPError as ce:
+                    if ce.code == 403:
+                        comments_disabled = True
+                except Exception:
+                    pass
+
+                # Fetch recent uploads from channel (non-fatal)
+                recent_videos = []
+                if uploads_playlist_id:
+                    try:
+                        pl_params = urllib.parse.urlencode({
+                            "part": "snippet,contentDetails",
+                            "playlistId": uploads_playlist_id,
+                            "maxResults": YT_RECENT_VIDEOS_MAX_RESULTS + 1,
+                            "key": api_key
+                        })
+                        pl_data = json.loads(self._fetch_url_text(f"https://www.googleapis.com/youtube/v3/playlistItems?{pl_params}", timeout=10))
+                        for p_item in (pl_data.get("items") or []):
+                            p_snip = p_item.get("snippet") or {}
+                            p_vid_id = (p_item.get("contentDetails") or {}).get("videoId") or (p_snip.get("resourceId") or {}).get("videoId") or ""
+                            if not p_vid_id or p_vid_id == video_id:
+                                continue
+                            p_thumbs = p_snip.get("thumbnails") or {}
+                            recent_videos.append({
+                                "id": p_vid_id,
+                                "title": p_snip.get("title") or "",
+                                "publishedAt": p_snip.get("publishedAt") or "",
+                                "thumbnail": (p_thumbs.get("medium") or p_thumbs.get("high") or p_thumbs.get("default") or {}).get("url", ""),
+                                "url": f"https://www.youtube.com/watch?v={p_vid_id}"
+                            })
+                            if len(recent_videos) >= YT_RECENT_VIDEOS_MAX_RESULTS:
+                                break
+                    except Exception:
+                        pass
+
+                ryd = self._fetch_ryd_dislikes(video_id)
+
+                self.send_json_response({
+                    "success": True,
+                    "source": "youtube_api_v3",
+                    "video": {
+                        "id": video_id,
+                        "title": snippet.get("title") or "",
+                        "description": snippet.get("description") or "",
+                        "publishedAt": snippet.get("publishedAt") or "",
+                        "channelId": snippet.get("channelId") or "",
+                        "channelTitle": snippet.get("channelTitle") or "",
+                        "categoryId": category_id,
+                        "categoryName": category_name,
+                        "tags": snippet.get("tags") or [],
+                        "thumbnails": snippet.get("thumbnails") or {},
+                        "defaultLanguage": snippet.get("defaultLanguage") or "",
+                        "defaultAudioLanguage": snippet.get("defaultAudioLanguage") or "",
+                        "liveBroadcastContent": snippet.get("liveBroadcastContent") or "none",
+                        "durationIso": content.get("duration") or "",
+                        "durationSeconds": dur["seconds"],
+                        "durationFormatted": dur["formatted"],
+                        "definition": (content.get("definition") or "").upper(),
+                        "caption": content.get("caption") == "true",
+                        "licensedContent": bool(content.get("licensedContent")),
+                        "dimension": content.get("dimension") or "",
+                        "projection": content.get("projection") or "",
+                        "contentRating": content.get("contentRating") or {},
+                        "viewCount": stats.get("viewCount"),
+                        "likeCount": stats.get("likeCount"),
+                        "dislikeCount": ryd.get("dislikeCount"),
+                        "rydRating": ryd.get("rydRating"),
+                        "commentCount": stats.get("commentCount"),
+                        "privacyStatus": status.get("privacyStatus") or "",
+                        "license": status.get("license") or "",
+                        "embeddable": status.get("embeddable"),
+                        "publicStatsViewable": status.get("publicStatsViewable"),
+                        "madeForKids": status.get("madeForKids"),
+                        "topicCategories": topics.get("topicCategories") or [],
+                        "recordingDate": recording.get("recordingDate") or "",
+                        "recordingLocation": recording.get("locationDescription") or "",
+                        "liveStreamingDetails": live_details,
+                        "localizationLanguages": sorted(list(localizations.keys())),
+                        "watchUrl": watch_url,
+                        "embedUrl": embed_url
+                    },
+                    "channel": channel_info,
+                    "comments": top_comments,
+                    "commentsDisabled": comments_disabled,
+                    "recentVideos": recent_videos,
+                    "raw": item
+                })
+                return
+
+            # Public fallback (oEmbed + watch page player response) when no API key is configured
+            oembed_data = {}
+            try:
+                oembed_url = f"https://www.youtube.com/oembed?url={urllib.parse.quote(watch_url, safe='')}&format=json"
+                oembed_data = json.loads(self._fetch_url_text(oembed_url, timeout=10))
+            except Exception:
+                pass
+
+            player_details = {}
+            microformat = {}
+            try:
+                html_text = self._fetch_url_text(watch_url, timeout=12)
+                m = re.search(r"ytInitialPlayerResponse\s*=\s*(\{.*?\});\s*(?:var|const|let|<\/script>)", html_text, re.DOTALL)
+                if m:
+                    pr = json.loads(m.group(1))
+                    player_details = pr.get("videoDetails") or {}
+                    microformat = (pr.get("microformat") or {}).get("playerMicroformatRenderer") or {}
+            except Exception:
+                pass
+
+            if not oembed_data and not player_details:
+                self.send_json_response({
+                    "success": False,
+                    "error": "Could not fetch video metadata. Please add a YouTube Data API v3 key or verify the video URL is public."
+                }, 502)
+                return
+
+            length_sec = player_details.get("lengthSeconds") or microformat.get("lengthSeconds") or 0
+            thumbs = {
+                "maxres": {"url": f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg", "width": 1280, "height": 720},
+                "standard": {"url": f"https://i.ytimg.com/vi/{video_id}/sddefault.jpg", "width": 640, "height": 480},
+                "high": {"url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg", "width": 480, "height": 360},
+                "medium": {"url": f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg", "width": 320, "height": 180}
+            }
+            ch_id = player_details.get("channelId") or microformat.get("externalChannelId") or ""
+            ch_name = player_details.get("author") or oembed_data.get("author_name") or ""
+
+            self.send_json_response({
+                "success": True,
+                "source": "public_fallback",
+                "notice": "Fetched using public YouTube metadata. Add a YouTube Data API v3 key above for official API stats (likes, comments, channel subscribers, audio language, etc.).",
+                "video": {
+                    "id": video_id,
+                    "title": player_details.get("title") or oembed_data.get("title") or "",
+                    "description": player_details.get("shortDescription") or (microformat.get("description") or {}).get("simpleText") or "",
+                    "publishedAt": microformat.get("publishDate") or microformat.get("uploadDate") or "",
+                    "channelId": ch_id,
+                    "channelTitle": ch_name,
+                    "categoryId": "",
+                    "categoryName": microformat.get("category") or "",
+                    "tags": player_details.get("keywords") or [],
+                    "thumbnails": thumbs,
+                    "defaultLanguage": "",
+                    "defaultAudioLanguage": "",
+                    "liveBroadcastContent": "live" if player_details.get("isLiveContent") else "none",
+                    "durationIso": "",
+                    "durationSeconds": int(float(length_sec or 0)),
+                    "durationFormatted": self._format_seconds_duration(length_sec),
+                    "definition": "",
+                    "caption": False,
+                    "licensedContent": False,
+                    "dimension": "",
+                    "projection": "",
+                    "viewCount": player_details.get("viewCount"),
+                    "likeCount": None,
+                    "commentCount": None,
+                    "privacyStatus": "unlisted" if microformat.get("isUnlisted") else "public",
+                    "license": "",
+                    "embeddable": True,
+                    "publicStatsViewable": True,
+                    "madeForKids": microformat.get("isFamilySafe") is False,
+                    "topicCategories": [],
+                    "watchUrl": watch_url,
+                    "embedUrl": embed_url
+                },
+                "channel": {
+                    "id": ch_id,
+                    "title": ch_name,
+                    "url": oembed_data.get("author_url") or (f"https://www.youtube.com/channel/{ch_id}" if ch_id else "")
+                },
+                "raw": {"oembed": oembed_data, "videoDetails": player_details, "microformat": microformat}
+            })
+        except Exception as e:
+            print(f"[YT Info Error] {e}")
+            self.send_json_response({"success": False, "error": str(e)}, 500)
+
+
+def _parse_bool_prop(val, default=True):
+    if val is None or val == "":
+        return default
+    return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+
 def load_configuration(cli_args=None):
     """
-    Resolves host and port configuration using precedence:
+    Resolves host, port, and app configurables using precedence:
     1. CLI arguments (-p, --port, or positional port)
     2. Environment variables (PORT, PANDA_PORT, HOST)
-    3. config.json in root directory
-    4. Default: host 127.0.0.1, port 6700
+    3. panda.properties (user directory first, then bundled fallback)
+    4. config.json (legacy/runtime fallback)
+    5. Default: host 127.0.0.1, port 6700
     """
-    global CURRENT_HOST, CURRENT_PORT, MAX_BACKUP_FILES
+    global CURRENT_HOST, CURRENT_PORT, MAX_BACKUP_FILES, FALLBACK_PORTS
+    global YT_COMMENTS_MAX_RESULTS, YT_RECENT_VIDEOS_MAX_RESULTS, YT_RYD_TIMEOUT_SECONDS, PROP_YOUTUBE_API_KEY
 
-    host = DEFAULT_HOST
-    port = DEFAULT_PORT
+    host = CURRENT_HOST
+    port = CURRENT_PORT
     auto_open = True
-    config_source = f"default ({DEFAULT_PORT})"
+    config_source = "panda.properties"
 
-    # 1. Check config.json if present (check user's EXE directory first, fallback to bundle)
+    # 1a. Legacy/runtime config.json fallback
     target_config = CONFIG_FILE if CONFIG_FILE.exists() else (BUNDLE_DIR / "config.json")
     if target_config.exists():
         try:
@@ -1210,6 +1765,55 @@ def load_configuration(cli_args=None):
                     MAX_BACKUP_FILES = max(1, int(cfg["max_backup_files"]))
         except Exception as e:
             print(f"[Config Warning] Could not parse config.json: {e}")
+
+    # 1b. panda.properties (preferred user-editable configurables file)
+    target_props = PROPERTIES_FILE if PROPERTIES_FILE.exists() else (BUNDLE_DIR / "panda.properties")
+    if target_props.exists():
+        props = load_properties_file(target_props)
+        if props:
+            if props.get("server.port"):
+                try:
+                    port = int(props["server.port"])
+                    config_source = f"panda.properties ({target_props.name})"
+                except ValueError:
+                    pass
+            if props.get("server.host"):
+                host = props["server.host"]
+            if "server.auto_open_browser" in props:
+                auto_open = _parse_bool_prop(props["server.auto_open_browser"], auto_open)
+            if props.get("server.fallback_ports"):
+                parsed_fallbacks = []
+                for p in props["server.fallback_ports"].split(","):
+                    p = p.strip()
+                    if p:
+                        try:
+                            parsed_fallbacks.append(int(p))
+                        except ValueError:
+                            pass
+                if parsed_fallbacks:
+                    FALLBACK_PORTS = parsed_fallbacks
+            if props.get("storage.max_backup_files"):
+                try:
+                    MAX_BACKUP_FILES = max(1, int(props["storage.max_backup_files"]))
+                except ValueError:
+                    pass
+            if props.get("youtube.api_key") is not None and props.get("youtube.api_key", "").strip():
+                PROP_YOUTUBE_API_KEY = props.get("youtube.api_key", "").strip()
+            if props.get("youtube.comments_max_results"):
+                try:
+                    YT_COMMENTS_MAX_RESULTS = max(1, min(50, int(props["youtube.comments_max_results"])))
+                except ValueError:
+                    pass
+            if props.get("youtube.recent_videos_max_results"):
+                try:
+                    YT_RECENT_VIDEOS_MAX_RESULTS = max(1, min(20, int(props["youtube.recent_videos_max_results"])))
+                except ValueError:
+                    pass
+            if props.get("youtube.ryd_timeout_seconds"):
+                try:
+                    YT_RYD_TIMEOUT_SECONDS = max(2, min(30, int(props["youtube.ryd_timeout_seconds"])))
+                except ValueError:
+                    pass
 
     # 2. Check environment variables
     env_port = os.environ.get("PORT") or os.environ.get("PANDA_PORT")
@@ -1251,7 +1855,25 @@ def load_configuration(cli_args=None):
 
 
 def main():
+    global CURRENT_PORT
     host, port, auto_open, source = load_configuration()
+
+    candidate_ports = [port] + [p for p in FALLBACK_PORTS if p != port]
+    server = None
+    last_err = None
+    for cand in candidate_ports:
+        try:
+            server = ThreadingHTTPServer((host, cand), LocalLibraryHandler)
+            break
+        except (PermissionError, OSError) as err:
+            last_err = err
+            continue
+
+    if server is None:
+        raise last_err
+
+    actual_port = server.server_address[1]
+    CURRENT_PORT = actual_port
 
     print()
     print("=" * 60)
@@ -1260,17 +1882,18 @@ def main():
     print(f" Directory  : {BASE_DIR}")
     print(f" Backups    : {BACKUP_DIR}")
     print(f" Logs       : {LOGS_DIR}")
+    if actual_port != port:
+        print(f" Port Notice: {port} unavailable (Windows reserved/in use) -> using {actual_port}")
     print(f" Port Source: {source}")
-    print(f" Local URL  : http://localhost:{port}")
-    print(f" Network    : http://{host}:{port}")
+    print(f" Local URL  : http://localhost:{actual_port}")
+    print(f" Network    : http://{host}:{actual_port}")
     print("=" * 60)
     print(" Press Ctrl+C in this terminal window to stop.")
     print("=" * 60)
     print()
 
-    server = ThreadingHTTPServer((host, port), LocalLibraryHandler)
     if auto_open:
-        threading.Timer(0.8, lambda: webbrowser.open(f"http://localhost:{port}")).start()
+        threading.Timer(0.8, lambda: webbrowser.open(f"http://localhost:{actual_port}")).start()
 
     try:
         server.serve_forever()

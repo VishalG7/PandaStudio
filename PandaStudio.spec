@@ -6,6 +6,7 @@ added_files = [
     ('index.html', '.'),
     ('favicon.svg', '.'),
     ('config.json', '.'),
+    ('panda.properties', '.'),
     ('css', 'css'),
     ('js', 'js'),
 ]

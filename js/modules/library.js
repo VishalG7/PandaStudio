@@ -5,8 +5,8 @@
  * tagging, grouping, search, backup/export and import.
  */
 
-import { openDatabase, dbPut, dbGetAll, dbDelete, dbClear } from "../utils/db.js?v=26";
-import { App } from "../app.js?v=26";
+import { openDatabase, dbPut, dbGetAll, dbDelete, dbClear } from "../utils/db.js?v=28";
+import { App } from "../app.js?v=36";
 
 export const LibraryModule = {
     id: "library",
@@ -35,8 +35,21 @@ export const LibraryModule = {
 
         try {
             await openDatabase();
-            await this.syncFromServerBackup();
-            await this.loadData();
+            const [localItems, localGroups] = await Promise.all([
+                dbGetAll("items"),
+                dbGetAll("groups")
+            ]);
+
+            if (localItems.length > 0 || localGroups.length > 0) {
+                // Render local IndexedDB immediately for fast startup, then sync server backup in background
+                await this.loadData();
+                this.syncFromServerBackup().then(updated => {
+                    if (updated) this.loadData();
+                }).catch(() => {});
+            } else {
+                await this.syncFromServerBackup();
+                await this.loadData();
+            }
         } catch (err) {
             console.error("IndexedDB initialization error:", err);
             this.app.showToast("Could not load local database.", "error");
@@ -1543,11 +1556,16 @@ export const LibraryModule = {
                 itemsInGroup.forEach(i => this.state.selectedItemIds.delete(i.id));
             }
 
-            if (this.state.currentFilter.type === "group" && (this.state.currentFilter.value === id || this.state.currentFilter.value === grp.name)) {
+            this.renderGroups();
+            this.renderTags();
+
+            const isDeletedGroupActive = this.state.currentFilter.type === "group" && (
+                this.state.currentFilter.value === id ||
+                (grp.name && String(this.state.currentFilter.value).toLowerCase() === grp.name.toLowerCase())
+            );
+            if (isDeletedGroupActive) {
                 this.setFilter("all", null);
             } else {
-                this.renderGroups();
-                this.renderTags();
                 this.renderItems();
             }
             this.scheduleAutoBackup();

@@ -5,8 +5,8 @@
  * sets remaining fields to current date/time defaults, and saves back to disk or IndexedDB.
  */
 
-import { App } from "../app.js?v=26";
-import { dbPut, dbGetAll } from "../utils/db.js?v=26";
+import { App } from "../app.js?v=36";
+import { dbPut, dbGetAll } from "../utils/db.js?v=28";
 
 export const BackupUpdaterModule = {
     id: "backup-updater",
@@ -30,6 +30,7 @@ export const BackupUpdaterModule = {
 
     render() {
         this.container.innerHTML = `
+            <div class="updater-scroll-shell">
             <div class="updater-container">
                 <div class="updater-header">
                     <h2>🔄 Backup JSON Updater & Sync</h2>
@@ -37,49 +38,63 @@ export const BackupUpdaterModule = {
                 </div>
 
                 <div class="updater-grid">
-                    <!-- LEFT COLUMN: Base Backup Status & Input File Picker -->
-                    <div class="updater-card">
-                        <div class="card-title-row">
-                            <h3><span>📦 1. Target Backup</span></h3>
-                            <button class="btn btn-sm" id="updaterRefreshBackupBtn" title="Fetch newest file from backups/ folder">🔄 Refresh</button>
+                    <!-- LEFT COLUMN: Compact 1. Target Backup + Input Format -->
+                    <div class="updater-left-col">
+                        <div class="updater-card updater-card-compact">
+                            <div class="card-title-row">
+                                <h3><span>📦 1. Target Backup</span></h3>
+                                <button class="btn btn-sm" id="updaterRefreshBackupBtn" title="Fetch newest file from backups/ folder">🔄 Refresh</button>
+                            </div>
+
+                            <div class="backup-source-info" id="backupSourceCard">
+                                <div class="source-stat-row">
+                                    <span>Status:</span>
+                                    <strong id="backupStatusText">Checking backups/ folder...</strong>
+                                </div>
+                                <div class="source-stat-row">
+                                    <span>File:</span>
+                                    <strong id="backupFilenameText" style="font-family:var(--font-mono); font-size:12px;">-</strong>
+                                </div>
+                                <div class="source-stat-row">
+                                    <span>Existing Items:</span>
+                                    <strong id="backupItemsCount">-</strong>
+                                </div>
+                                <div class="source-stat-row">
+                                    <span>Existing Groups:</span>
+                                    <strong id="backupGroupsCount">-</strong>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="form-label" style="margin-bottom:6px;">Or Choose a Different Backup File:</label>
+                                <input type="file" id="updaterBaseFileInput" accept=".json" style="display:none;">
+                                <button class="btn btn-sm" id="updaterPickBaseBtn" style="width:100%;">📁 Select Custom Backup JSON</button>
+                            </div>
                         </div>
 
-                        <div class="backup-source-info" id="backupSourceCard">
-                            <div class="source-stat-row">
-                                <span>Status:</span>
-                                <strong id="backupStatusText">Checking backups/ folder...</strong>
+                        <div class="updater-card">
+                            <div class="card-title-row">
+                                <h3><span>📄 Input Format</span></h3>
+                                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                                    <button class="btn btn-sm" id="updaterTemplateBtn" title="Insert sample JSON">📋 Sample</button>
+                                    <button class="btn btn-sm" id="updaterUploadBtn">📂 Choose JSON File</button>
+                                    <span class="file-picker-badge" id="updaterPatchFileBadge" style="display:none; max-width:180px;"></span>
+                                    <input type="file" id="updaterPatchFileInput" accept=".json" style="display:none;">
+                                </div>
                             </div>
-                            <div class="source-stat-row">
-                                <span>File:</span>
-                                <strong id="backupFilenameText" style="font-family:var(--font-mono); font-size:12px;">-</strong>
-                            </div>
-                            <div class="source-stat-row">
-                                <span>Existing Items:</span>
-                                <strong id="backupItemsCount">-</strong>
-                            </div>
-                            <div class="source-stat-row">
-                                <span>Existing Groups:</span>
-                                <strong id="backupGroupsCount">-</strong>
-                            </div>
-                        </div>
 
-                        <div style="margin-top:auto;">
-                            <label class="form-label">Or Choose a Different Backup File:</label>
-                            <input type="file" id="updaterBaseFileInput" accept=".json" style="display:none;">
-                            <button class="btn btn-sm" id="updaterPickBaseBtn" style="width:100%;">📁 Select Custom Backup JSON</button>
+                            <div class="form-hint" style="margin-bottom:8px;">
+                                Input format: Object with items (like <code>test.json</code>) or array, containing <code>id</code>, <code>title</code>, and <code>text</code>:
+                            </div>
+
+                            <textarea id="updaterJsonTextarea" class="json-input-textarea" placeholder='{\n  "item1": {\n    "id": "abcd",\n    "title": "1",\n    "text": "SCENE 04 — THE ANT BABIES ARE IN DANGER..."\n  },\n  "item2": {\n    "id": "item2",\n    "title": "2",\n    "text": "SCENE 05 — THE WORKER ANTS..."\n  }\n}'></textarea>
                         </div>
                     </div>
 
-                    <!-- RIGHT COLUMN: Input Updates JSON -->
+                    <!-- RIGHT COLUMN: 2. Input Updates (Remaining Settings) -->
                     <div class="updater-card">
                         <div class="card-title-row">
-                            <h3><span>📝 2. Input Updates JSON</span></h3>
-                            <div style="display:flex; gap:6px; align-items:center;">
-                                <button class="btn btn-sm" id="updaterTemplateBtn" title="Insert sample JSON">📋 Sample</button>
-                                <button class="btn btn-sm" id="updaterUploadBtn">📂 Choose JSON File</button>
-                                <span class="file-picker-badge" id="updaterPatchFileBadge" style="display:none; max-width:200px;"></span>
-                                <input type="file" id="updaterPatchFileInput" accept=".json" style="display:none;">
-                            </div>
+                            <h3><span>📝 2. Input Updates</span></h3>
                         </div>
 
                         <!-- Target Group Input Field & Dropdown -->
@@ -95,13 +110,7 @@ export const BackupUpdaterModule = {
                             <div class="form-hint">Select a group available in the latest backup JSON or type a new custom group. Every item in this input will be assigned to this group.</div>
                         </div>
 
-                        <div class="form-hint" style="margin-bottom:8px;">
-                            Input format: Object with items (like <code>test.json</code>) or array, containing <code>id</code>, <code>title</code>, and <code>text</code>:
-                        </div>
-
-                        <textarea id="updaterJsonTextarea" class="json-input-textarea" placeholder='{\n  "item1": {\n    "id": "abcd",\n    "title": "1",\n    "text": "SCENE 04 — THE ANT BABIES ARE IN DANGER..."\n  },\n  "item2": {\n    "id": "item2",\n    "title": "2",\n    "text": "SCENE 05 — THE WORKER ANTS..."\n  }\n}'></textarea>
-
-                        <div class="form-group" style="margin-top:14px;">
+                        <div class="form-group" style="margin-top:4px;">
                             <label class="form-label">📁 Image Folder (Optional):</label>
                             <div class="file-picker-control">
                                 <input type="file" id="updaterImageFolder" multiple webkitdirectory style="display:none;">
@@ -115,7 +124,7 @@ export const BackupUpdaterModule = {
                         </div>
 
                         <!-- Merge & Sync Options -->
-                        <div class="updater-options-box" style="margin-top:12px; display:flex; flex-direction:column; gap:6px; background:var(--bg-main); padding:10px 12px; border-radius:var(--radius-sm); border:1px solid var(--border);">
+                        <div class="updater-options-box" style="margin-top:12px; display:flex; flex-direction:column; gap:8px; background:var(--bg-main); padding:12px 14px; border-radius:var(--radius-sm); border:1px solid var(--border);">
                             <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px; font-weight:600; color:var(--text-primary);">
                                 <input type="checkbox" id="updaterPurgeOrphansCheckbox" checked>
                                 <span>🧹 Purge imageless ghost items (removes orphan items with no group and no image)</span>
@@ -130,7 +139,7 @@ export const BackupUpdaterModule = {
                             </label>
                         </div>
 
-                        <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center;">
+                        <div style="margin-top:16px; display:flex; justify-content:space-between; align-items:center;">
                             <button class="btn btn-primary" id="updaterMergeBtn">
                                 ⚡ Process & Merge Updates
                             </button>
@@ -193,6 +202,7 @@ export const BackupUpdaterModule = {
                         </button>
                     </div>
                 </div>
+            </div>
             </div>
         `;
     },
@@ -615,12 +625,35 @@ export const BackupUpdaterModule = {
         const matchByTitle = this.container.querySelector("#updaterMatchTitleCheckbox")?.checked ?? true;
         const replaceGroup = this.container.querySelector("#updaterReplaceGroupCheckbox")?.checked ?? false;
 
-        // If replaceGroup is selected, remove all existing items in the target group
+        const targetGroupLower = targetGroupName.toLowerCase();
+
+        // Snapshot existing items in targetGroup (from backup + active IndexedDB) so re-importing
+        // the same JSON for the same group preserves done/favorite/tags/createdAt/image
+        const replacedGroupSnapshot = [];
+        try {
+            const [idbGroups, idbItems] = await Promise.all([dbGetAll("groups"), dbGetAll("items")]);
+            const targetIdbGrp = idbGroups.find(g => g.name && String(g.name).trim().toLowerCase() === targetGroupLower);
+            if (targetIdbGrp) {
+                idbItems.forEach(item => {
+                    if (item.group === targetIdbGrp.id || (item.group && String(item.group).trim().toLowerCase() === targetGroupLower)) {
+                        replacedGroupSnapshot.push(item);
+                    }
+                });
+            }
+        } catch {
+            // Non-fatal if IndexedDB is unavailable
+        }
+
+        // If replaceGroup is selected, snapshot then remove all existing items in the target group
         if (replaceGroup) {
             const beforeTargetCount = merged.items.length;
             merged.items = merged.items.filter(item => {
                 const g = item.group ? String(item.group).trim().toLowerCase() : "";
-                return g !== targetGroupName.toLowerCase();
+                if (g === targetGroupLower) {
+                    replacedGroupSnapshot.push(item);
+                    return false;
+                }
+                return true;
             });
             const removedFromGroup = beforeTargetCount - merged.items.length;
             if (removedFromGroup > 0) {
@@ -670,22 +703,53 @@ export const BackupUpdaterModule = {
             console.log("[BackupUpdater] Image map built:", [...imgMap.keys()]);
         }
 
+        const groupSlug = targetGroupLower.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "grp";
+        const isSameGroup = (i) => i.group && String(i.group).trim().toLowerCase() === targetGroupLower;
+        const isOrphan = (i) => !i.group || String(i.group).trim() === "" || i.group === "null";
+        const findSameGroupSnapshot = (updateId, scopedUpdateId, newTitle) => {
+            if (!replacedGroupSnapshot.length) return null;
+            return replacedGroupSnapshot.find(i =>
+                String(i.id).trim() === updateId || String(i.id).trim() === scopedUpdateId
+            ) || (matchByTitle && newTitle !== null
+                ? replacedGroupSnapshot.find(i => String(i.title || "").trim() === newTitle)
+                : null);
+        };
+        const makeUniqueItemId = (baseId) => {
+            const hasCollision = (candidate) => merged.items.some(i => String(i.id).trim() === candidate);
+            if (!hasCollision(baseId)) return baseId;
+            const scoped = `${baseId}__${groupSlug}`;
+            if (!hasCollision(scoped)) return scoped;
+            let n = 2;
+            while (hasCollision(`${scoped}_${n}`)) n++;
+            return `${scoped}_${n}`;
+        };
+
         for (const update of updateItems) {
             if (!update || !update.id) continue;
 
             const updateId = String(update.id).trim();
+            const scopedUpdateId = `${updateId}__${groupSlug}`;
             const newTitle = update.title != null ? String(update.title).trim() : null;
             const newText = update.text != null ? String(update.text) : null;
 
-            // Find item in existing backup
-            // Priority 1: Direct match by item ID
-            let existingItem = merged.items.find(i => String(i.id).trim() === updateId);
+            // Find item in existing backup (scoped to target group or unassigned orphans so other groups are never overwritten)
+            // Priority 1: Direct match by item ID (or group-scoped ID) within the target group
+            let existingItem = merged.items.find(i =>
+                isSameGroup(i) &&
+                (String(i.id).trim() === updateId || String(i.id).trim() === scopedUpdateId)
+            );
+
+            // Priority 1b: Direct match by item ID among unassigned/orphan items
+            if (!existingItem) {
+                existingItem = merged.items.find(i =>
+                    isOrphan(i) && String(i.id).trim() === updateId
+                );
+            }
 
             // Priority 2: Match by Title within target group
             if (!existingItem && matchByTitle && newTitle !== null) {
                 existingItem = merged.items.find(i =>
-                    i.group &&
-                    String(i.group).trim().toLowerCase() === targetGroupName.toLowerCase() &&
+                    isSameGroup(i) &&
                     String(i.title).trim() === newTitle
                 );
             }
@@ -693,7 +757,7 @@ export const BackupUpdaterModule = {
             // Priority 3: Match by Title among unassigned/orphan items
             if (!existingItem && matchByTitle && newTitle !== null) {
                 existingItem = merged.items.find(i =>
-                    (!i.group || i.group === "null") &&
+                    isOrphan(i) &&
                     String(i.title).trim() === newTitle
                 );
             }
@@ -701,10 +765,31 @@ export const BackupUpdaterModule = {
             if (existingItem) {
                 // UPDATE EXISTING ITEM
                 const oldTitle = existingItem.title || "Untitled";
+                const snap = findSameGroupSnapshot(updateId, scopedUpdateId, newTitle);
 
-                existingItem.id = updateId;
+                // Only adopt updateId if no other item in a different group already owns it
+                const idTakenElsewhere = merged.items.some(
+                    i => i !== existingItem && String(i.id).trim() === updateId
+                );
+                if (!idTakenElsewhere) {
+                    existingItem.id = updateId;
+                } else if (!existingItem.id) {
+                    existingItem.id = makeUniqueItemId(updateId);
+                }
                 if (newTitle !== null) existingItem.title = newTitle;
                 if (newText !== null) existingItem.text = newText;
+
+                // Preserve done/favorite/tags from active same-group snapshot if set
+                if (snap) {
+                    existingItem.done = Boolean(existingItem.done || snap.done);
+                    existingItem.favorite = Boolean(existingItem.favorite || snap.favorite);
+                    if ((!existingItem.tags || !existingItem.tags.length) && Array.isArray(snap.tags) && snap.tags.length) {
+                        existingItem.tags = [...snap.tags];
+                    }
+                    if (!existingItem.createdAt && snap.createdAt) {
+                        existingItem.createdAt = snap.createdAt;
+                    }
+                }
 
                 // Assign the target group name
                 existingItem.group = targetGroupName;
@@ -726,7 +811,7 @@ export const BackupUpdaterModule = {
                 updatedCount++;
 
                 diffList.push({
-                    id: updateId,
+                    id: existingItem.id,
                     status: "updated",
                     oldTitle,
                     newTitle: existingItem.title,
@@ -736,10 +821,14 @@ export const BackupUpdaterModule = {
                     textSnippet: existingItem.text || ""
                 });
             } else {
-                // ADD NEW ITEM WITH DEFAULT VALUES FOR CURRENT DATE/TIME
+                // ADD NEW ITEM (preserving done/favorite/tags/image if re-importing same group after replaceGroup)
+                const snap = findSameGroupSnapshot(updateId, scopedUpdateId, newTitle);
+                const finalId = (snap && snap.id && !merged.items.some(i => String(i.id).trim() === String(snap.id).trim()))
+                    ? String(snap.id).trim()
+                    : makeUniqueItemId(updateId);
                 const itemTitle = newTitle !== null ? newTitle : "Untitled";
-                let itemImage = null;
-                let imageStatus = "none";
+                let itemImage = (snap && typeof snap.image === "string" && snap.image.startsWith("data:")) ? snap.image : null;
+                let imageStatus = (itemImage || (snap && snap.image)) ? "existing" : "none";
                 let imageName = "";
                 if (imgMap.has(itemTitle)) {
                     const imgFile = imgMap.get(itemTitle);
@@ -750,15 +839,15 @@ export const BackupUpdaterModule = {
                 }
 
                 const newItem = {
-                    id: updateId,
+                    id: finalId,
                     title: itemTitle,
                     text: newText !== null ? newText : "",
                     group: targetGroupName,
-                    favorite: false,
-                    done: false,
-                    tags: [],
+                    favorite: snap ? Boolean(snap.favorite) : false,
+                    done: snap ? Boolean(snap.done) : false,
+                    tags: (snap && Array.isArray(snap.tags)) ? [...snap.tags] : [],
                     image: itemImage,
-                    createdAt: now,
+                    createdAt: (snap && snap.createdAt) ? snap.createdAt : now,
                     updatedAt: now
                 };
 
@@ -766,7 +855,7 @@ export const BackupUpdaterModule = {
                 addedCount++;
 
                 diffList.push({
-                    id: updateId,
+                    id: finalId,
                     status: "new",
                     oldTitle: "-",
                     newTitle: newItem.title,

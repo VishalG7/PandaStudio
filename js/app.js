@@ -47,10 +47,11 @@ class AppKernel {
         }
     }
 
-    initApp() {
+    async initApp() {
         if (this._initialized) return;  // Guard against double-call
         this._initialized = true;
         this.initTheme();
+        this.initTimers();
         this.renderNavigation();
         this.setupGlobalEvents();
         this.checkServerStatus();
@@ -59,11 +60,20 @@ class AppKernel {
         // Check hash or default to first module
         const hash = window.location.hash.replace("#", "");
         if (hash && this.modules.has(hash)) {
-            this.switchModule(hash);
+            await this.switchModule(hash);
         } else if (this.modules.size > 0 && !this.activeModuleId) {
             const firstId = this.modules.keys().next().value;
-            this.switchModule(firstId);
+            await this.switchModule(firstId);
         }
+
+        this.hideBootLoader();
+    }
+
+    hideBootLoader() {
+        const loader = document.getElementById("appBootLoader");
+        if (!loader) return;
+        loader.classList.add("is-hidden");
+        setTimeout(() => loader.remove(), 350);
     }
 
     renderNavigation() {
@@ -226,6 +236,9 @@ class AppKernel {
         } else {
             console.log(`%c${prefix}%c ${action}`, "color: #2563eb; font-weight: bold;", "color: inherit;");
         }
+
+        const cleanMsg = String(action || "").replace(/\s+/g, " ").trim();
+        this.updateStatusBar(tabName || tabLabel, cleanMsg, "info");
 
         // Persist action log to server in backups/logs/ folder
         try {
@@ -463,6 +476,12 @@ class AppKernel {
                 };
             }
 
+            // Recurring Toolbar Timers
+            const addTimerBtn = document.getElementById("addTimerBtn");
+            if (addTimerBtn) {
+                addTimerBtn.onclick = () => this.handleAddTimer();
+            }
+
             settingsModal.addEventListener("click", e => {
                 if (e.target === settingsModal) closeSettings();
             });
@@ -502,7 +521,273 @@ class AppKernel {
         return localStorage.getItem("panda_studio_auto_done_on_copy") === "true";
     }
 
+    /* =========================================================
+       Recurring Header Timers (Max 3)
+       ========================================================= */
+
+    getTimers() {
+        try {
+            const raw = localStorage.getItem("panda_studio_timers");
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed.slice(0, 3) : [];
+        } catch {
+            return [];
+        }
+    }
+
+    computeAnchorTimestamp(startTimeStr, now = new Date()) {
+        const parts = String(startTimeStr || "05:42").split(":");
+        const hh = Math.min(23, Math.max(0, parseInt(parts[0], 10) || 0));
+        const mm = Math.min(59, Math.max(0, parseInt(parts[1], 10) || 0));
+        return new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0).getTime();
+    }
+
+    normalizeTimers(timers) {
+        const now = new Date();
+        let changed = false;
+        const normalized = (Array.isArray(timers) ? timers : []).slice(0, 3).map(t => {
+            if (!t || typeof t !== "object") return null;
+            let anchorTs = Number(t.anchorTs);
+            if (!Number.isFinite(anchorTs) || anchorTs <= 0) {
+                anchorTs = this.computeAnchorTimestamp(t.startTime, now);
+                changed = true;
+            }
+            return {
+                id: String(t.id || crypto.randomUUID()),
+                name: String(t.name || "").slice(0, 10),
+                startTime: String(t.startTime || "05:42"),
+                intervalHours: Math.max(0.5, Math.min(24, parseFloat(t.intervalHours) || 1)),
+                anchorTs
+            };
+        }).filter(Boolean);
+        return { normalized, changed };
+    }
+
+    async persistTimersToServer(timers) {
+        try {
+            await fetch("/api/timers", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ timers })
+            });
+        } catch {
+            // Non-fatal if offline
+        }
+    }
+
+    saveTimers(timers, syncServer = true) {
+        const { normalized } = this.normalizeTimers(timers);
+        localStorage.setItem("panda_studio_timers", JSON.stringify(normalized));
+        if (syncServer) {
+            this.persistTimersToServer(normalized);
+        }
+        this.renderHeaderTimers();
+        this.renderSettingsTimers();
+    }
+
+    async initTimers() {
+        this.renderHeaderTimers();
+        this.renderSettingsTimers();
+
+        // Load persisted timers from config.json on disk so schedule survives restarts across any browser
+        try {
+            const res = await fetch("/api/timers");
+            if (res.ok) {
+                const data = await res.json();
+                const serverTimers = Array.isArray(data.timers) ? data.timers : [];
+                if (serverTimers.length > 0) {
+                    const { normalized, changed } = this.normalizeTimers(serverTimers);
+                    localStorage.setItem("panda_studio_timers", JSON.stringify(normalized));
+                    if (changed) {
+                        this.persistTimersToServer(normalized);
+                    }
+                    this.renderHeaderTimers();
+                    this.renderSettingsTimers();
+                } else {
+                    const localTimers = this.getTimers();
+                    if (localTimers.length > 0) {
+                        this.saveTimers(localTimers, true);
+                    }
+                }
+            }
+        } catch {
+            // Fallback to localStorage if server is unavailable
+        }
+
+        if (!this._timerTickInterval) {
+            this._timerTickInterval = setInterval(() => {
+                this.renderHeaderTimers();
+                this.renderSettingsTimers();
+            }, 15000);
+        }
+    }
+
+    computeNextTimerOccurrence(startTimeStr, intervalHours, now = new Date(), anchorTs = null) {
+        const interval = Math.max(0.5, Math.min(24, parseFloat(intervalHours) || 1));
+        const intervalMs = interval * 3600 * 1000;
+        const baseMs = (Number.isFinite(Number(anchorTs)) && Number(anchorTs) > 0)
+            ? Number(anchorTs)
+            : this.computeAnchorTimestamp(startTimeStr, now);
+
+        let nextDate;
+        if (baseMs > now.getTime()) {
+            nextDate = new Date(baseMs);
+        } else {
+            const steps = Math.floor((now.getTime() - baseMs) / intervalMs) + 1;
+            nextDate = new Date(baseMs + steps * intervalMs);
+        }
+
+        const formatted = nextDate.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+        const diffMins = Math.max(1, Math.round((nextDate.getTime() - now.getTime()) / 60000));
+        const remH = Math.floor(diffMins / 60);
+        const remM = diffMins % 60;
+        const countdown = remH > 0 ? `${remH}h ${remM}m` : `${remM}m`;
+
+        return { nextDate, formatted, countdown, interval, diffMins };
+    }
+
+    formatTime24To12(timeStr) {
+        const [hRaw, mRaw] = String(timeStr || "00:00").split(":");
+        const d = new Date();
+        d.setHours(parseInt(hRaw, 10) || 0, parseInt(mRaw, 10) || 0, 0, 0);
+        return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+    }
+
+    handleAddTimer() {
+        const nameInput = document.getElementById("timerNameInput");
+        const startInput = document.getElementById("timerStartInput");
+        const intervalInput = document.getElementById("timerIntervalInput");
+        if (!nameInput || !startInput || !intervalInput) return;
+
+        const timers = this.getTimers();
+        if (timers.length >= 3) {
+            this.showToast("Maximum 3 timers allowed.", "info");
+            return;
+        }
+
+        const name = nameInput.value.trim().slice(0, 10);
+        if (!name) {
+            this.showToast("Please enter a timer name (max 10 letters).", "error");
+            nameInput.focus();
+            return;
+        }
+
+        const startTime = startInput.value || "05:42";
+        const intervalHours = parseFloat(intervalInput.value);
+        if (isNaN(intervalHours) || intervalHours < 0.5 || intervalHours > 24) {
+            this.showToast("Interval must be between 0.5 and 24 hours.", "error");
+            intervalInput.focus();
+            return;
+        }
+
+        const newTimer = {
+            id: crypto.randomUUID(),
+            name,
+            startTime,
+            intervalHours,
+            anchorTs: this.computeAnchorTimestamp(startTime)
+        };
+
+        timers.push(newTimer);
+        this.saveTimers(timers);
+        nameInput.value = "";
+        this.log("app", `Added toolbar timer "${name}"`, { startTime, intervalHours });
+        this.showToast(`Timer "${name}" added`, "success");
+    }
+
+    removeTimer(id) {
+        const timers = this.getTimers().filter(t => t.id !== id);
+        this.saveTimers(timers);
+        this.log("app", "Removed toolbar timer", { id });
+    }
+
+    renderHeaderTimers() {
+        const bar = document.getElementById("headerTimersBar");
+        if (!bar) return;
+
+        const timers = this.getTimers();
+        bar.innerHTML = "";
+        if (timers.length === 0) {
+            bar.style.display = "none";
+            return;
+        }
+
+        bar.style.display = "flex";
+        const now = new Date();
+        timers.forEach((t, idx) => {
+            const info = this.computeNextTimerOccurrence(t.startTime, t.intervalHours, now, t.anchorTs);
+            const pill = document.createElement("div");
+            const isUrgent = info.diffMins < 30;
+            pill.className = `header-timer-pill neon-${idx % 3}${isUrgent ? " urgent-blink" : ""}`;
+            pill.title = `${t.name} • Next: ${info.formatted} (in ${info.countdown}) • Base: ${this.formatTime24To12(t.startTime)}, every ${info.interval}h`;
+            pill.innerHTML = `<span class="timer-pill-name">${this.escapeHtmlBasic(t.name)}</span><span class="timer-pill-time">${info.formatted}</span><span class="timer-pill-left">${info.countdown} left</span>`;
+            bar.appendChild(pill);
+        });
+    }
+
+    renderSettingsTimers() {
+        const list = document.getElementById("settingsTimersList");
+        const countEl = document.getElementById("settingsTimersCount");
+        const addBtn = document.getElementById("addTimerBtn");
+        if (!list) return;
+
+        const timers = this.getTimers();
+        if (countEl) countEl.textContent = `${timers.length} / 3`;
+        if (addBtn) addBtn.disabled = timers.length >= 3;
+
+        if (timers.length === 0) {
+            list.innerHTML = `<div style="font-size:12px; color:var(--text-muted); text-align:center; padding:8px 0;">No timers configured yet.</div>`;
+            return;
+        }
+
+        list.innerHTML = "";
+        const now = new Date();
+        timers.forEach(t => {
+            const info = this.computeNextTimerOccurrence(t.startTime, t.intervalHours, now, t.anchorTs);
+            const row = document.createElement("div");
+            row.className = "settings-timer-row";
+            row.innerHTML = `
+                <div style="min-width:0;">
+                    <div style="font-weight:700; font-size:13px; color:var(--text-primary);">${this.escapeHtmlBasic(t.name)}</div>
+                    <div style="font-size:11.5px; color:var(--text-muted);">Base: ${this.formatTime24To12(t.startTime)} • Every ${info.interval}h • Next: <strong>${info.formatted}</strong> (${info.countdown})</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-icon-only btn-danger" title="Remove timer">🗑️</button>
+            `;
+            row.querySelector("button").onclick = () => this.removeTimer(t.id);
+            list.appendChild(row);
+        });
+    }
+
+    escapeHtmlBasic(str) {
+        return String(str || "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+
+    updateStatusBar(tabText, message, type = "info") {
+        const dot = document.getElementById("statusBarDot");
+        const tabEl = document.getElementById("statusBarTab");
+        const msgEl = document.getElementById("statusBarMsg");
+        const timeEl = document.getElementById("statusBarTime");
+        if (!msgEl) return;
+
+        if (dot) {
+            dot.className = `status-bar-dot ${type}`;
+        }
+        if (tabEl && tabText) {
+            tabEl.textContent = tabText;
+        }
+        msgEl.textContent = message;
+        if (timeEl) {
+            timeEl.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        }
+    }
+
     showToast(message, type = "info", duration = 3000) {
+        const activeMod = this.activeModuleId ? this.modules.get(this.activeModuleId) : null;
+        this.updateStatusBar(activeMod ? activeMod.name : "App", message, type);
         let container = document.getElementById("toastContainer");
         if (!container) {
             container = document.createElement("div");

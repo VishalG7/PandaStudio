@@ -17,18 +17,32 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Stylesheets -->
-    <link rel="stylesheet" href="css/app.css?v=26">
-    <link rel="stylesheet" href="css/trimmer.css?v=26">
-    <link rel="stylesheet" href="css/library.css?v=26">
-    <link rel="stylesheet" href="css/backup-updater.css?v=26">
-    <link rel="stylesheet" href="css/tts.css?v=26">
-    <link rel="stylesheet" href="css/srt.css?v=26">
+    <link rel="stylesheet" href="css/app.css?v=36">
+    <link rel="stylesheet" href="css/trimmer.css?v=28">
+    <link rel="stylesheet" href="css/library.css?v=28">
+    <link rel="stylesheet" href="css/backup-updater.css?v=29">
+    <link rel="stylesheet" href="css/tts.css?v=28">
+    <link rel="stylesheet" href="css/srt.css?v=28">
+    <link rel="stylesheet" href="css/yt-info.css?v=33">
 
     <!-- JSZip for Client-side ZIP packaging -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
 
 <body>
+    <!-- OPENING / LOADING SPLASH -->
+    <div class="app-boot-loader" id="appBootLoader">
+        <div class="boot-loader-card">
+            <div class="boot-logo-ring">
+                <span class="boot-panda-icon">🐼</span>
+            </div>
+            <div class="boot-title">Panda <span>Studio</span></div>
+            <div class="boot-progress-track">
+                <div class="boot-progress-bar"></div>
+            </div>
+            <div class="boot-subtitle">Loading your workspace...</div>
+        </div>
+    </div>
 
     <!-- APP HEADER -->
     <header class="app-header">
@@ -79,19 +93,33 @@
         <!-- Module containers (view-trimmer, view-library, etc.) will be dynamically attached here -->
     </main>
 
+    <!-- GLOBAL STATIC FOOTER STATUS BAR -->
+    <footer class="app-status-bar" id="appStatusBar">
+        <div class="status-bar-left">
+            <span class="status-bar-dot info" id="statusBarDot"></span>
+            <span class="status-bar-tab" id="statusBarTab">App</span>
+            <span class="status-bar-sep">•</span>
+            <span class="status-bar-msg" id="statusBarMsg">Ready</span>
+        </div>
+        <div class="status-bar-right">
+            <div class="status-bar-timers" id="headerTimersBar"></div>
+            <span class="status-bar-time" id="statusBarTime"></span>
+        </div>
+    </footer>
+
     <!-- Global Toast Container -->
     <div class="toast-container" id="toastContainer"></div>
 
     <!-- SETTINGS & ABOUT MODAL -->
     <div class="modal-backdrop" id="appSettingsModal">
-        <div class="modal-window" style="max-width: 480px;">
+        <div class="modal-window" style="max-width: 520px;">
             <div class="modal-header">
                 <h3 class="modal-title" style="display:flex; align-items:center; gap:8px;">
                     <span>⚙️</span> Settings & About
                 </h3>
                 <button class="modal-close-btn" id="closeSettingsModalBtn" title="Close">✕</button>
             </div>
-            <div class="modal-body" style="padding: 24px; display:flex; flex-direction:column; gap:20px;">
+            <div class="modal-body" style="padding: 24px; display:flex; flex-direction:column; gap:20px; max-height:76vh; overflow-y:auto;">
                 <!-- Theme Section -->
                 <div class="settings-section">
                     <h4
@@ -130,6 +158,34 @@
                             <input type="checkbox" id="autoMarkDoneOnCopyToggle">
                             <span class="toggle-slider"></span>
                         </label>
+                    </div>
+                </div>
+
+                <!-- Recurring Timers Section -->
+                <div class="settings-section">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                        <h4 style="margin:0; font-size:13px; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); font-weight:700;">
+                            Toolbar Timers (Max 3)</h4>
+                        <span id="settingsTimersCount" style="font-size:11.5px; color:var(--text-muted); font-weight:600;">0 / 3</span>
+                    </div>
+                    <div style="background:var(--bg-main); border:1px solid var(--border); border-radius:var(--radius-md); padding:14px; display:flex; flex-direction:column; gap:12px;">
+                        <div class="timer-form-row">
+                            <div class="timer-field" style="flex:1.2;">
+                                <label class="form-label" for="timerNameInput" style="font-size:11.5px;">Name (max 10)</label>
+                                <input type="text" id="timerNameInput" class="form-input" maxlength="10" placeholder="e.g. Upload" style="padding:6px 10px; font-size:12.5px;">
+                            </div>
+                            <div class="timer-field" style="flex:1;">
+                                <label class="form-label" for="timerStartInput" style="font-size:11.5px;">Start Time</label>
+                                <input type="time" id="timerStartInput" class="form-input" value="05:42" style="padding:6px 8px; font-size:12.5px;">
+                            </div>
+                            <div class="timer-field" style="flex:0.8;">
+                                <label class="form-label" for="timerIntervalInput" style="font-size:11.5px;">Every (hrs)</label>
+                                <input type="number" id="timerIntervalInput" class="form-input" min="0.5" max="24" step="0.5" value="5" style="padding:6px 8px; font-size:12.5px;">
+                            </div>
+                            <button type="button" class="btn btn-sm btn-primary" id="addTimerBtn" style="align-self:flex-end; height:32px; white-space:nowrap;">+ Add</button>
+                        </div>
+                        <div class="form-hint" style="margin:0;">Shows the next upcoming interval time in the header toolbar and auto-advances once passed.</div>
+                        <div id="settingsTimersList" class="settings-timers-list"></div>
                     </div>
                 </div>
 
@@ -223,13 +279,14 @@
 
     <!-- Application Initialization & Module Registration -->
     <script type="module">
-        import { App } from "./js/app.js?v=26";
-        import { TrimmerModule } from "./js/modules/trimmer.js?v=26";
-        import { LibraryModule } from "./js/modules/library.js?v=26";
-        import { GridSplitterModule } from "./js/modules/grid-splitter.js?v=26";
-        import { BackupUpdaterModule } from "./js/modules/backup-updater.js?v=26";
-        import { TtsModule } from "./js/modules/tts.js?v=26";
-        import { SrtModule } from "./js/modules/srt.js?v=26";
+        import { App } from "./js/app.js?v=36";
+        import { TrimmerModule } from "./js/modules/trimmer.js?v=28";
+        import { LibraryModule } from "./js/modules/library.js?v=36";
+        import { GridSplitterModule } from "./js/modules/grid-splitter.js?v=28";
+        import { BackupUpdaterModule } from "./js/modules/backup-updater.js?v=36";
+        import { TtsModule } from "./js/modules/tts.js?v=28";
+        import { SrtModule } from "./js/modules/srt.js?v=28";
+        import { YtInfoModule } from "./js/modules/yt-info.js?v=36";
 
         // Wrap in async IIFE so we can use await without top-level await
         (async () => {
@@ -240,6 +297,7 @@
                 App.registerModule(GridSplitterModule);
                 App.registerModule(TtsModule);
                 App.registerModule(SrtModule);
+                App.registerModule(YtInfoModule);
                 App.initApp();
             } catch (err) {
                 var o = document.getElementById('errOverlay');
