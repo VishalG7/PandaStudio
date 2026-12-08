@@ -88,6 +88,8 @@ SONGS_DIR.mkdir(parents=True, exist_ok=True)
 SONG_COMFY_ROOT = Path(_STARTUP_PROPS.get("song.comfy_root") or "")
 SONG_COMFY_PYTHON = Path(_STARTUP_PROPS.get("song.comfy_python") or "")
 SONG_COMFY_MODELS_DIR = Path(_STARTUP_PROPS.get("song.comfy_models_dir") or "")
+SONG_AUTO_DOWNLOAD_MODELS = str(_STARTUP_PROPS.get("song.auto_download_models") or "false").strip().lower() in ("1", "true", "yes", "on")
+SONG_HF_BASE_URL = (_STARTUP_PROPS.get("song.hf_base_url") or "https://huggingface.co/Comfy-Org/ace_step_1.5_ComfyUI_files/resolve/main").rstrip("/")
 
 # Active host, port, and runtime configurables (loaded from panda.properties, overridden by ENV/CLI)
 CURRENT_HOST = _STARTUP_PROPS.get("server.host")
@@ -614,6 +616,8 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
             self.handle_save_timers()
         elif clean_path == "/api/song/generate":
             self.handle_song_generate()
+        elif clean_path == "/api/song/download-models":
+            self.handle_song_download_models()
         elif clean_path == "/api/song/delete":
             self.handle_song_delete()
         else:
@@ -1759,21 +1763,182 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
             return "*" * len(key)
         return f"{key[:4]}...{key[-4:]}"
 
+    _ACE_STEP_MODEL_SPECS = [
+        {
+            "key": "turbo",
+            "label": "ACE-Step 1.5 XL Turbo (Diffusion)",
+            "subdir": "diffusion_models",
+            "filename": "acestep_v1.5_xl_turbo_bf16.safetensors",
+            "repo_path": "split_files/diffusion_models/acestep_v1.5_xl_turbo_bf16.safetensors",
+            "sizeLabel": "~9.3 GB",
+            "requiredFor": ["turbo"],
+        },
+        {
+            "key": "sft",
+            "label": "ACE-Step 1.5 XL SFT (Diffusion)",
+            "subdir": "diffusion_models",
+            "filename": "acestep_v1.5_xl_sft_bf16.safetensors",
+            "repo_path": "split_files/diffusion_models/acestep_v1.5_xl_sft_bf16.safetensors",
+            "sizeLabel": "~9.3 GB",
+            "requiredFor": ["sft"],
+        },
+        {
+            "key": "qwen06",
+            "label": "Qwen 0.6B ACE Text Encoder",
+            "subdir": "text_encoders",
+            "filename": "qwen_0.6b_ace15.safetensors",
+            "repo_path": "split_files/text_encoders/qwen_0.6b_ace15.safetensors",
+            "sizeLabel": "~1.1 GB",
+            "requiredFor": ["turbo", "sft"],
+        },
+        {
+            "key": "qwen4b",
+            "label": "Qwen 4B ACE Text Encoder",
+            "subdir": "text_encoders",
+            "filename": "qwen_4b_ace15.safetensors",
+            "repo_path": "split_files/text_encoders/qwen_4b_ace15.safetensors",
+            "sizeLabel": "~7.8 GB",
+            "requiredFor": ["turbo", "sft"],
+        },
+        {
+            "key": "vae",
+            "label": "ACE-Step 1.5 Audio VAE",
+            "subdir": "vae",
+            "filename": "ace_1.5_vae.safetensors",
+            "repo_path": "split_files/vae/ace_1.5_vae.safetensors",
+            "sizeLabel": "~0.3 GB",
+            "requiredFor": ["turbo", "sft"],
+        },
+    ]
+
+    def _get_song_models_dir(self):
+        if str(SONG_COMFY_MODELS_DIR).strip() and str(SONG_COMFY_MODELS_DIR) != ".":
+            return SONG_COMFY_MODELS_DIR
+        return EXE_DIR / "models"
+
+    def _inspect_song_models(self, model_choice="turbo"):
+        models_dir = self._get_song_models_dir()
+        status_map = {}
+        missing = []
+        for spec in self._ACE_STEP_MODEL_SPECS:
+            target = models_dir / spec["subdir"] / spec["filename"]
+            exists = target.exists() and target.is_file() and target.stat().st_size > 0
+            status_map[spec["key"]] = exists
+            if not exists and model_choice in spec["requiredFor"]:
+                missing.append(spec)
+        return models_dir, status_map, missing
+
+    def _download_missing_song_models(self, specs_to_download, prog_file, finish_on_complete=True):
+        models_dir = self._get_song_models_dir()
+        total_files = len(specs_to_download)
+        for idx, spec in enumerate(specs_to_download, start=1):
+            dest_dir = models_dir / spec["subdir"]
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest_path = dest_dir / spec["filename"]
+            part_path = dest_path.with_suffix(dest_path.suffix + ".part")
+            url = f"{SONG_HF_BASE_URL}/{spec['repo_path']}"
+
+            prog_file.write_text(json.dumps({
+                "status": "running",
+                "percent": max(2, int(((idx - 1) / max(1, total_files)) * 100)),
+                "stage": f"Downloading AI model ({idx}/{total_files}): {spec['filename']}",
+                "detail": f"From HuggingFace ({spec['sizeLabel']})...",
+            }), encoding="utf-8")
+
+            req = urllib.request.Request(url, headers={"User-Agent": "PandaStudio/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                total_bytes = int(resp.headers.get("Content-Length") or 0)
+                downloaded = 0
+                last_pct = -1
+                with open(part_path, "wb") as out_f:
+                    while True:
+                        chunk = resp.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        downloaded += len(chunk)
+                        if total_bytes > 0:
+                            file_frac = downloaded / total_bytes
+                            overall_pct = int((((idx - 1) + file_frac) / max(1, total_files)) * 100)
+                            if overall_pct != last_pct:
+                                last_pct = overall_pct
+                                mb_done = downloaded / (1024 * 1024)
+                                mb_total = total_bytes / (1024 * 1024)
+                                prog_file.write_text(json.dumps({
+                                    "status": "running",
+                                    "percent": min(99, overall_pct),
+                                    "stage": f"Downloading ({idx}/{total_files}): {spec['filename']}",
+                                    "detail": f"{mb_done:.1f} MB / {mb_total:.1f} MB",
+                                }), encoding="utf-8")
+            part_path.replace(dest_path)
+
+        if finish_on_complete:
+            prog_file.write_text(json.dumps({
+                "status": "done",
+                "percent": 100,
+                "stage": "All required AI models downloaded!",
+                "detail": str(models_dir),
+            }), encoding="utf-8")
+
     def handle_get_song_config(self):
-        models_ok = (
-            SONG_COMFY_ROOT.exists()
-            and SONG_COMFY_PYTHON.exists()
-            and (SONG_COMFY_MODELS_DIR / "diffusion_models" / "acestep_v1.5_xl_turbo_bf16.safetensors").exists()
-            and (SONG_COMFY_MODELS_DIR / "text_encoders" / "qwen_0.6b_ace15.safetensors").exists()
-            and (SONG_COMFY_MODELS_DIR / "vae" / "ace_1.5_vae.safetensors").exists()
-        )
+        models_dir, status_map, missing_turbo = self._inspect_song_models("turbo")
+        env_ok = SONG_COMFY_ROOT.exists() and SONG_COMFY_PYTHON.exists()
+        models_ok = env_ok and len(missing_turbo) == 0
+        error_msg = ""
+        if not env_ok:
+            error_msg = "ComfyUI environment missing (check song.comfy_* in panda.properties)"
+        elif missing_turbo:
+            error_msg = f"{len(missing_turbo)} ACE-Step 1.5 model file(s) missing"
         self.send_json_response({
             "success": True,
             "available": models_ok,
+            "envAvailable": env_ok,
+            "autoDownloadDefault": SONG_AUTO_DOWNLOAD_MODELS,
+            "modelsStatus": status_map,
+            "missingModels": missing_turbo,
             "comfyRoot": str(SONG_COMFY_ROOT),
-            "modelsDir": str(SONG_COMFY_MODELS_DIR),
-            "error": "" if models_ok else "Check song.comfy_* paths in panda.properties",
+            "modelsDir": str(models_dir),
+            "error": error_msg,
         })
+
+    def handle_song_download_models(self):
+        import uuid
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body.decode("utf-8"))
+            model_choice = str(payload.get("model") or "turbo")
+
+            _, _, missing = self._inspect_song_models(model_choice)
+            if not missing:
+                self.send_json_response({"success": True, "alreadyPresent": True})
+                return
+
+            SONGS_DIR.mkdir(parents=True, exist_ok=True)
+            job_id = "dl_" + uuid.uuid4().hex[:8]
+            prog_file = SONGS_DIR / f".progress_{job_id}.json"
+            prog_file.write_text(json.dumps({
+                "status": "running",
+                "percent": 1,
+                "stage": f"Preparing to download {len(missing)} model file(s)...",
+                "detail": "",
+            }), encoding="utf-8")
+
+            def _run_dl():
+                try:
+                    self._download_missing_song_models(missing, prog_file, finish_on_complete=True)
+                except Exception as ex:
+                    prog_file.write_text(json.dumps({
+                        "status": "error",
+                        "percent": 0,
+                        "stage": "Model download failed",
+                        "detail": str(ex),
+                    }), encoding="utf-8")
+
+            threading.Thread(target=_run_dl, daemon=True).start()
+            self.send_json_response({"success": True, "alreadyPresent": False, "jobId": job_id, "count": len(missing)})
+        except Exception as e:
+            self.send_json_response({"success": False, "error": str(e)}, 500)
 
     def handle_get_song_history(self):
         try:
@@ -1875,6 +2040,19 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
             body = self.rfile.read(content_length) if content_length > 0 else b"{}"
             payload = json.loads(body.decode("utf-8"))
 
+            model_choice = str(payload.get("model") or "turbo")
+            auto_download = bool(payload.get("autoDownload", SONG_AUTO_DOWNLOAD_MODELS))
+            models_dir, _, missing_models = self._inspect_song_models(model_choice)
+
+            if missing_models and not auto_download:
+                names = ", ".join(m["filename"] for m in missing_models)
+                self.send_json_response({
+                    "success": False,
+                    "missingModels": missing_models,
+                    "error": f"Missing AI model(s): {names}. Enable 'Auto-download missing AI models' or download them first."
+                }, 400)
+                return
+
             SONGS_DIR.mkdir(parents=True, exist_ok=True)
             job_id = uuid.uuid4().hex[:10]
             raw_title = re.sub(r"[^A-Za-z0-9_-]+", "_", str(payload.get("title") or "").strip()).strip("_")
@@ -1886,7 +2064,7 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
                 "title": payload.get("title") or stem,
                 "tags": str(payload.get("tags") or "pop, melodic").strip(),
                 "lyrics": str(payload.get("lyrics") or "[Instrumental]").strip(),
-                "model": str(payload.get("model") or "turbo"),
+                "model": model_choice,
                 "language": str(payload.get("language") or "en"),
                 "duration": float(payload.get("duration") or 30.0),
                 "bpm": int(payload.get("bpm") or 120),
@@ -1902,7 +2080,7 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
             prog_file.write_text(json.dumps({
                 "status": "running",
                 "percent": 2,
-                "stage": "Launching ACE-Step 1.5 worker...",
+                "stage": "Checking & downloading missing models..." if missing_models else "Launching ACE-Step 1.5 worker...",
                 "detail": output_path.name,
             }), encoding="utf-8")
 
@@ -1912,12 +2090,14 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
 
             def _run_worker():
                 try:
+                    if missing_models:
+                        self._download_missing_song_models(missing_models, prog_file, finish_on_complete=False)
                     proc = subprocess.run(
                         [
                             str(SONG_COMFY_PYTHON),
                             str(worker_script),
                             "--comfy-root", str(SONG_COMFY_ROOT),
-                            "--models-dir", str(SONG_COMFY_MODELS_DIR),
+                            "--models-dir", str(models_dir),
                             "--job-file", str(job_file),
                             "--progress-file", str(prog_file),
                         ],

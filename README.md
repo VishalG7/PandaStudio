@@ -27,7 +27,10 @@ A high-performance, offline-first, zero-cloud desktop web platform designed for 
   - [Tab 4: 🪟 Grid Slicer (N-Tiles) (`grid-splitter`)](#tab-4--grid-slicer-n-tiles-grid-splitter)
   - [Tab 5: 🎙️ Text to Speech (`tts`)](#tab-5-️-text-to-speech-tts)
   - [Tab 6: 💬 Offline SRT Subtitles (`srt`)](#tab-6--offline-srt-subtitles-srt)
+  - [Tab 7: 📺 YouTube Video Info (`yt-info`)](#tab-7--youtube-video-info-yt-info)
+  - [Tab 8: 🎵 Offline Song Generator (`song`)](#tab-8--offline-song-generator-song)
 - [🌟 Global Platform Features](#-global-platform-features)
+  - [Static Footer Status Bar & Recurring Timers](#static-footer-status-bar--recurring-timers)
   - [Settings & Profile Modal](#settings--profile-modal)
   - [Light ☀️ / Dark 🌙 Theme Engine](#light-️--dark--theme-engine)
   - [Real-Time Activity Logging](#real-time-activity-logging)
@@ -81,13 +84,13 @@ The newly compiled standalone binary is placed in [`dist\PandaStudio.exe`](file:
 
 ---
 
-## ⚙️ Port Configuration
+## ⚙️ Configuration (`panda.properties`)
 
-The server defaults to port **6700**. You can customize the port via:
+All server, storage, YouTube Info, and Song Generator configurables live in [`panda.properties`](file:///d:/Developer/Web/LocalImageTextLibrary/panda.properties). The server defaults to port **6700** (with automatic fallback to `server.fallback_ports` if Windows reserves or blocks the primary port) and resolves settings in this precedence order:
 1. **Command Line:** `PandaStudio.exe -p 6750` or `python server.py -p 6750` (or positional `python server.py 6750`)
 2. **Environment Variable:** `set PORT=6750` or `set PANDA_PORT=6750`
-3. **Configuration File:** Edit `"port": 6700` in [`config.json`](file:///d:/Developer/Web/LocalImageTextLibrary/config.json)
-4. **Default Fallback:** `6700`
+3. **Properties File:** Edit [`panda.properties`](file:///d:/Developer/Web/LocalImageTextLibrary/panda.properties) (`server.port`, `server.host`, `server.fallback_ports`, `storage.*`, `song.*`, `youtube.*`)
+4. **Runtime State (`config.json`):** Stores UI-saved YouTube API key and recurring timers.
 
 ---
 
@@ -195,7 +198,7 @@ Convert text and video prompts into natural neural speech:
 - **Python Backend Engine:** Synthesizes audio using Python `edge-tts` and saves directly to disk in the local `audio/` directory as MP3.
 - **In-Browser Playback:** Interactive audio player with auto-play, replay, seek, and volume control.
 - **Voice Fine-Tuning:** Adjustable speaking speed (0.75x to 1.5x) and voice pitch presets.
-- **Local Audio History:** Browse, replay, download, and delete saved MP3s, or open the `audio/` directory directly in Windows Explorer.
+- **Local Audio History & Bulk Delete:** Browse, replay, download, and delete single or multiple selected MP3s via **Select All** / **Delete Selected**, or open the `audio/` directory directly in Windows Explorer.
 
 ---
 
@@ -204,11 +207,32 @@ Generate timestamped `.srt` subtitle files from finalized YouTube videos complet
 - **100% Offline Engine:** Extracts 16kHz mono audio via local `ffmpeg` and transcribes locally using `faster-whisper` (`small` cached by default, plus `tiny`, `base`, `medium`, `large-v3-turbo`, and `large-v3`).
 - **Hindi & Multilingual Accuracy:** Supports `Auto-Detect`, `English`, `Hindi` (with Devanagari prompt conditioning + optional Vocabulary Hint input), and one-click `Translate Speech → English SRT`.
 - **Live Progress Bar:** Displays upload progress, `ffmpeg` extraction, model loading, and real-time segment percentage/timestamps.
-- **Built-In Editor & History:** Edit timestamps or words directly in-browser, save edits back to `subtitles/`, copy, or download `.srt`.
+- **Built-In Editor & Bulk Delete History:** Edit timestamps or words directly in-browser, save edits back to `subtitles/`, copy, download, or select multiple `.srt` files for bulk deletion.
+
+---
+
+### Tab 7: 📺 YouTube Video Info (`yt-info`)
+Fetch and inspect rich YouTube video & channel details on one screen:
+- **YouTube Data API v3 + Public Fallback:** Works with a YouTube Data API v3 key (saved locally in `config.json`) for official exact statistics, channel profile, top comments, and recent channel uploads—and automatically falls back to public metadata when no key is set.
+- **Exact Unrounded Stats & Dislikes:** Shows exact comma-formatted Views, Likes, Dislikes (via Return YouTube Dislike API), Comments, Duration, Like/Comment Rates, and Avg Views/Day.
+- **Media & Metadata Tools:** Resolution-switchable thumbnails (`MAXRES`–`MEDIUM`), inline embed player toggle, copyable description and `#tag` chips, technical metadata table, recent lookup history, and collapsible raw JSON viewer.
+
+---
+
+### Tab 8: 🎵 Offline Song Generator (`song`)
+Generate full songs with vocals & music completely offline from lyrics and style tags:
+- **Powered by ACE-Step 1.5:** Reuses local ComfyUI `ACE-Step 1.5` (`Turbo` 8-step or `SFT` 28-step) diffusion models, Qwen text encoders (`0.6B` + `4B`), and Audio VAE via `song_worker.py`.
+- **Optional Auto-Download:** Includes an opt-in **"Auto-download missing AI models"** toggle (and one-click **Download Missing Models** button) that streams missing safetensors from HuggingFace (`Comfy-Org/ace_step_1.5_ComfyUI_files`) with live progress if not already present on disk.
+- **Song Controls & History:** Style presets, `[Verse]`/`[Chorus]`/`[Bridge]`/`[Outro]`/`[Instrumental]` lyric tag helpers, language/duration/BPM/key/seed controls, built-in player, and saved songs list (`songs/`) with multi-select deletion.
 
 ---
 
 ## 🌟 Global Platform Features
+
+### Static Footer Status Bar & Recurring Timers
+- **Always-Visible Status Bar:** Fixed bottom footer displaying the active tab, live action/toast status indicator, rightmost clock, and recurring timers.
+- **Recurring Timers (Max 3):** Configured in Settings with a custom name (up to 10 chars), start time, and fixed hour interval. Persisted in `config.json` with a fixed anchor timestamp so schedules stay accurate across restarts and midnight rollovers, rendered in distinct neon pills with remaining countdown and red urgent blinking under 30 minutes.
+- **Opening Splash Loader:** Smooth animated boot splash (`#appBootLoader`) shown immediately on startup while local IndexedDB data loads in parallel.
 
 ### Scalable Navigation Bar (`More ▾`)
 - Automatically measures available header space and tucks overflowing tabs into a **`More (N) ▾`** dropdown menu so additional tools never crowd the toolbar.
@@ -249,7 +273,17 @@ Accessible via the gear icon (`⚙️`) in the top-left header:
 | `GET` | `/api/srt/progress` | Returns live transcription progress for an active SRT job |
 | `GET` | `/api/srt/history` | Lists saved `.srt` files in `subtitles/` |
 | `POST` | `/api/srt/save` | Saves edited `.srt` text back to `subtitles/` |
-| `POST` | `/api/srt/delete` | Deletes a saved `.srt` file from `subtitles/` |
+| `POST` | `/api/srt/delete` | Deletes single or multiple `.srt` files from `subtitles/` |
+| `POST` | `/api/tts/delete` | Deletes single or multiple `.mp3` files from `audio/` |
+| `GET` / `POST` | `/api/timers` | Reads or persists recurring timers in `config.json` |
+| `GET` / `POST` | `/api/yt/config` | Checks or saves the YouTube Data API v3 key in `config.json` |
+| `POST` | `/api/yt/info` | Fetches video, channel, comments, and RYD dislikes metadata |
+| `GET` | `/api/song/config` | Checks ComfyUI environment and ACE-Step 1.5 model availability |
+| `POST` | `/api/song/download-models` | Downloads missing ACE-Step 1.5 models from HuggingFace |
+| `POST` | `/api/song/generate` | Launches `song_worker.py` to synthesize an offline song |
+| `GET` | `/api/song/progress` | Returns live download or song generation progress |
+| `GET` | `/api/song/history` | Lists saved songs in `songs/` |
+| `POST` | `/api/song/delete` | Deletes single or multiple saved songs from `songs/` |
 
 ---
 
@@ -297,8 +331,10 @@ LocalImageTextLibrary/
 ├── index.html                  # Master modular application shell
 ├── favicon.svg                 # Panda Studio browser tab SVG icon
 ├── panda.ico                   # Application icon for Windows executable
-├── config.json                 # Port and host configuration (default: 6700)
+├── panda.properties            # Server, storage, YouTube, and Song Generator configurables
+├── config.json                 # Runtime UI state (YT API key, recurring timers)
 ├── server.py                   # Python backend & PyInstaller-aware asset server
+├── song_worker.py              # Offline ACE-Step 1.5 song synthesis worker
 ├── start.bat                   # Batch script to launch server with Python
 ├── build_exe.bat               # One-click batch script to build PandaStudio.exe
 ├── PandaStudio.spec            # PyInstaller build specification
@@ -306,21 +342,29 @@ LocalImageTextLibrary/
 ├── tech.md                     # Deep technical architecture & test specification
 ├── instructions.md             # Invariants & guidelines for AI models & developers
 ├── dist/
-│   └── PandaStudio.exe         # Standalone compiled Windows executable (~9.4 MB)
+│   └── PandaStudio.exe         # Standalone compiled Windows executable
 ├── css/
-│   ├── app.css                 # Core design tokens, light/dark themes, toast & modals
+│   ├── app.css                 # Core design tokens, themes, status bar, boot loader
 │   ├── library.css             # Tab 1: Image & Text Library styling
 │   ├── trimmer.css             # Tab 2 & 4: Image Trimmer & Grid Slicer styling
-│   └── backup-updater.css      # Tab 3: Backup JSON Updater styling
+│   ├── backup-updater.css      # Tab 3: Backup JSON Updater styling
+│   ├── tts.css                 # Tab 5: Text to Speech styling
+│   ├── srt.css                 # Tab 6: Offline SRT Subtitles styling
+│   ├── yt-info.css             # Tab 7: YouTube Video Info styling
+│   └── song.css                # Tab 8: Offline Song Generator styling
 ├── js/
-│   ├── app.js                  # Central App Kernel, router, logger, and theme engine
+│   ├── app.js                  # Central App Kernel, router, logger, timers, theme engine
 │   ├── utils/
 │   │   └── db.js               # IndexedDB wrapper (LocalImageTextLibrary v1)
 │   └── modules/
 │       ├── library.js          # Tab 1: Library module
 │       ├── trimmer.js          # Tab 2: 4-Panel Trimmer module
 │       ├── backup-updater.js   # Tab 3: Backup JSON Updater module
-│       └── grid-splitter.js    # Tab 4: Grid Slicer module
+│       ├── grid-splitter.js    # Tab 4: Grid Slicer module
+│       ├── tts.js              # Tab 5: Text to Speech module
+│       ├── srt.js              # Tab 6: Offline SRT Subtitles module
+│       ├── yt-info.js          # Tab 7: YouTube Video Info module
+│       └── song.js             # Tab 8: Offline Song Generator module
 └── backups/
     ├── *.json                  # Auto-saved and merged backup files
     └── logs/

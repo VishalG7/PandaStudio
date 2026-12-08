@@ -138,6 +138,16 @@ export const SongModule = {
                                 </div>
                             </div>
 
+                            <div id="songMissingBanner" style="display:none; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.35); border-radius:var(--radius-md); padding:10px 12px; font-size:12.5px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                                <span id="songMissingText">Some ACE-Step 1.5 model files are missing.</span>
+                                <button type="button" class="btn btn-sm btn-primary" id="songDownloadModelsBtn">⬇️ Download Missing Models</button>
+                            </div>
+
+                            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:var(--text-primary); cursor:pointer;">
+                                <input type="checkbox" id="songAutoDownloadChk">
+                                <span>⬇️ Auto-download missing AI models from HuggingFace if not present on system</span>
+                            </label>
+
                             <div id="songProgressBox" class="song-progress-box" style="display:none;">
                                 <div class="song-progress-head">
                                     <span id="songProgressStage">Starting...</span>
@@ -222,6 +232,10 @@ export const SongModule = {
         };
 
         root.querySelector("#songGenerateBtn").onclick = () => this.generateSong();
+        root.querySelector("#songDownloadModelsBtn").onclick = () => this.downloadMissingModels();
+        root.querySelector("#songAutoDownloadChk").onchange = e => {
+            localStorage.setItem("panda_studio_song_auto_download", e.target.checked ? "1" : "0");
+        };
         root.querySelector("#songOpenFolderBtn").onclick = () => this.openSongsFolder();
         root.querySelector("#songRefreshHistoryBtn").onclick = () => this.loadHistory(true);
         root.querySelector("#songSelectAllChk").onchange = e => this.toggleSelectAll(e.target.checked);
@@ -239,6 +253,15 @@ export const SongModule = {
             const data = await res.json();
             const dot = this.container.querySelector("#songEngineDot");
             const label = this.container.querySelector("#songEngineLabel");
+            const autoChk = this.container.querySelector("#songAutoDownloadChk");
+            const missingBanner = this.container.querySelector("#songMissingBanner");
+            const missingText = this.container.querySelector("#songMissingText");
+
+            const savedPref = localStorage.getItem("panda_studio_song_auto_download");
+            if (autoChk) {
+                autoChk.checked = savedPref !== null ? savedPref === "1" : !!data.autoDownloadDefault;
+            }
+
             this.state.engineAvailable = !!data.available;
             if (dot) dot.classList.toggle("ready", !!data.available);
             if (label) {
@@ -246,10 +269,74 @@ export const SongModule = {
                     ? "ACE-Step 1.5 Ready (Local GPU)"
                     : (data.error || "ComfyUI ACE-Step 1.5 not configured");
             }
+            if (missingBanner && missingText) {
+                const missing = Array.isArray(data.missingModels) ? data.missingModels : [];
+                if (missing.length > 0 && data.envAvailable) {
+                    missingBanner.style.display = "flex";
+                    missingText.textContent = `Missing ${missing.length} model(s): ${missing.map(m => `${m.filename} (${m.sizeLabel})`).join(", ")}`;
+                } else {
+                    missingBanner.style.display = "none";
+                }
+            }
         } catch {
             const label = this.container?.querySelector("#songEngineLabel");
             if (label) label.textContent = "Server offline";
         }
+    },
+
+    async downloadMissingModels() {
+        const root = this.container;
+        const dlBtn = root.querySelector("#songDownloadModelsBtn");
+        const progBox = root.querySelector("#songProgressBox");
+        const model = root.querySelector("#songModelSelect")?.value || "turbo";
+        if (dlBtn) dlBtn.disabled = true;
+        if (progBox) progBox.style.display = "flex";
+        this.updateProgressUI(1, "Starting HuggingFace model download...", "");
+
+        try {
+            const res = await fetch("/api/song/download-models", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ model })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) throw new Error(data.error || "Download failed");
+            if (data.alreadyPresent) {
+                this.app.showToast("All required models are already present!", "success");
+                if (dlBtn) dlBtn.disabled = false;
+                await this.checkConfig();
+                return;
+            }
+            this.pollDownloadProgress(data.jobId);
+        } catch (err) {
+            if (dlBtn) dlBtn.disabled = false;
+            this.app.showToast(err.message, "error");
+        }
+    },
+
+    pollDownloadProgress(jobId) {
+        if (this.state.pollTimer) clearInterval(this.state.pollTimer);
+        this.state.pollTimer = setInterval(async () => {
+            try {
+                const res = await fetch(`/api/song/progress?jobId=${encodeURIComponent(jobId)}`);
+                const prog = await res.json();
+                this.updateProgressUI(prog.percent || 0, prog.stage || "Downloading...", prog.detail || "");
+                if (prog.status === "done" || prog.status === "error") {
+                    clearInterval(this.state.pollTimer);
+                    this.state.pollTimer = null;
+                    const dlBtn = this.container?.querySelector("#songDownloadModelsBtn");
+                    if (dlBtn) dlBtn.disabled = false;
+                    if (prog.status === "done") {
+                        this.app.showToast("All required AI models downloaded!", "success");
+                        await this.checkConfig();
+                    } else {
+                        this.app.showToast(`Model download failed: ${prog.detail}`, "error");
+                    }
+                }
+            } catch {
+                // Transient poll failure
+            }
+        }, 1000);
     },
 
     async generateSong() {
@@ -271,7 +358,8 @@ export const SongModule = {
             duration: Number(root.querySelector("#songDurationInput").value) || 30,
             bpm: Number(root.querySelector("#songBpmInput").value) || 120,
             keyscale: root.querySelector("#songKeySelect").value,
-            seed: Number(root.querySelector("#songSeedInput").value) || 0
+            seed: Number(root.querySelector("#songSeedInput").value) || 0,
+            autoDownload: Boolean(root.querySelector("#songAutoDownloadChk")?.checked)
         };
 
         this.state.isGenerating = true;
