@@ -21,9 +21,10 @@
     <link rel="stylesheet" href="css/trimmer.css?v=28">
     <link rel="stylesheet" href="css/library.css?v=28">
     <link rel="stylesheet" href="css/backup-updater.css?v=29">
-    <link rel="stylesheet" href="css/tts.css?v=28">
-    <link rel="stylesheet" href="css/srt.css?v=28">
+    <link rel="stylesheet" href="css/tts.css?v=37">
+    <link rel="stylesheet" href="css/srt.css?v=37">
     <link rel="stylesheet" href="css/yt-info.css?v=33">
+    <link rel="stylesheet" href="css/song.css?v=38">
 
     <!-- JSZip for Client-side ZIP packaging -->
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -284,9 +285,10 @@
         import { LibraryModule } from "./js/modules/library.js?v=36";
         import { GridSplitterModule } from "./js/modules/grid-splitter.js?v=28";
         import { BackupUpdaterModule } from "./js/modules/backup-updater.js?v=36";
-        import { TtsModule } from "./js/modules/tts.js?v=28";
-        import { SrtModule } from "./js/modules/srt.js?v=28";
+        import { TtsModule } from "./js/modules/tts.js?v=37";
+        import { SrtModule } from "./js/modules/srt.js?v=37";
         import { YtInfoModule } from "./js/modules/yt-info.js?v=36";
+        import { SongModule } from "./js/modules/song.js?v=38";
 
         // Wrap in async IIFE so we can use await without top-level await
         (async () => {
@@ -298,6 +300,7 @@
                 App.registerModule(TtsModule);
                 App.registerModule(SrtModule);
                 App.registerModule(YtInfoModule);
+                App.registerModule(SongModule);
                 App.initApp();
             } catch (err) {
                 var o = document.getElementById('errOverlay');

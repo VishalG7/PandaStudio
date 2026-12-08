@@ -20,7 +20,8 @@ export const TtsModule = {
         isGenerating: false,
         history: [],
         currentAudio: null,
-        activeHistoryFilename: null
+        activeHistoryFilename: null,
+        selectedFilenames: new Set()
     },
 
     async init(container, app) {
@@ -149,9 +150,16 @@ export const TtsModule = {
                         </div>
 
                         <!-- Local Audio History List -->
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
                             <span style="font-size:13px; font-weight:700; color:var(--text-secondary);">Saved Audio Files (Local MP3s):</span>
-                            <button class="btn btn-sm" id="ttsRefreshHistoryBtn" style="padding:2px 8px; font-size:11.5px;" title="Refresh local files">🔄 Refresh</button>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <label class="tts-select-all-label" title="Select all audio files">
+                                    <input type="checkbox" id="ttsSelectAllChk">
+                                    <span>Select All</span>
+                                </label>
+                                <button class="btn btn-sm btn-danger" id="ttsDeleteSelectedBtn" style="display:none; padding:2px 8px; font-size:11.5px;">🗑️ Delete Selected (0)</button>
+                                <button class="btn btn-sm" id="ttsRefreshHistoryBtn" style="padding:2px 8px; font-size:11.5px;" title="Refresh local files">🔄 Refresh</button>
+                            </div>
                         </div>
 
                         <div class="tts-history-list" id="ttsHistoryList">
@@ -221,8 +229,10 @@ export const TtsModule = {
         // Open audio folder button
         root.querySelector("#ttsOpenFolderBtn").onclick = () => this.openAudioFolder();
 
-        // Refresh history
+        // Refresh history & bulk select
         root.querySelector("#ttsRefreshHistoryBtn").onclick = () => this.loadHistory(true);
+        root.querySelector("#ttsSelectAllChk").onchange = e => this.toggleSelectAll(e.target.checked);
+        root.querySelector("#ttsDeleteSelectedBtn").onclick = () => this.deleteSelectedHistory();
 
         // Active Player buttons
         root.querySelector("#ttsDownloadActiveBtn").onclick = () => {
@@ -390,6 +400,13 @@ export const TtsModule = {
         const container = this.container.querySelector("#ttsHistoryList");
         if (!container) return;
 
+        // Prune selected filenames that no longer exist
+        const validSet = new Set((files || []).map(f => f.filename));
+        for (const name of [...this.state.selectedFilenames]) {
+            if (!validSet.has(name)) this.state.selectedFilenames.delete(name);
+        }
+        this.updateBulkDeleteUI(files);
+
         if (!files || files.length === 0) {
             container.innerHTML = `
                 <div class="tts-empty-history">
@@ -402,8 +419,9 @@ export const TtsModule = {
 
         container.innerHTML = "";
         files.forEach(item => {
+            const isSelected = this.state.selectedFilenames.has(item.filename);
             const el = document.createElement("div");
-            el.className = `tts-history-item ${this.state.activeHistoryFilename === item.filename ? "playing" : ""}`;
+            el.className = `tts-history-item ${this.state.activeHistoryFilename === item.filename ? "playing" : ""} ${isSelected ? "is-selected" : ""}`;
             el.id = `history-item-${item.filename.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
             const dateStr = item.createdAt ? new Date(item.createdAt).toLocaleDateString() : "";
@@ -413,6 +431,7 @@ export const TtsModule = {
             const snippet = item.text ? item.text.replace(/\n+/g, " ") : "Generated Audio";
 
             el.innerHTML = `
+                <input type="checkbox" class="tts-select-chk" ${isSelected ? "checked" : ""} title="Select for bulk delete">
                 <button class="tts-history-play-btn ${this.state.activeHistoryFilename === item.filename ? "is-active" : ""}" title="Play Audio">
                     ${this.state.activeHistoryFilename === item.filename ? "⏸" : "▶"}
                 </button>
@@ -433,6 +452,18 @@ export const TtsModule = {
                     <button class="btn btn-sm btn-icon-only btn-danger tts-delete-file-btn" title="Delete from disk">🗑️</button>
                 </div>
             `;
+
+            // Checkbox selection click
+            el.querySelector(".tts-select-chk").onchange = (e) => {
+                e.stopPropagation();
+                if (e.target.checked) {
+                    this.state.selectedFilenames.add(item.filename);
+                } else {
+                    this.state.selectedFilenames.delete(item.filename);
+                }
+                el.classList.toggle("is-selected", e.target.checked);
+                this.updateBulkDeleteUI(files);
+            };
 
             // Play / pause click
             el.querySelector(".tts-history-play-btn").onclick = () => this.togglePlayHistory(item);
@@ -621,12 +652,78 @@ export const TtsModule = {
                     this.container.querySelector("#ttsPlayerActions").style.display = "none";
                 }
 
+                this.state.selectedFilenames.delete(filename);
                 await this.loadHistory();
             } else {
                 throw new Error(result.error || "Could not delete file");
             }
         } catch (err) {
             this.app.showToast(`Failed to delete: ${err.message}`, "error");
+        }
+    },
+
+    toggleSelectAll(checked) {
+        const files = this.state.history || [];
+        if (checked) {
+            files.forEach(f => this.state.selectedFilenames.add(f.filename));
+        } else {
+            this.state.selectedFilenames.clear();
+        }
+        this.renderHistory(files);
+    },
+
+    updateBulkDeleteUI(files = this.state.history || []) {
+        const root = this.container;
+        if (!root) return;
+        const count = this.state.selectedFilenames.size;
+        const delBtn = root.querySelector("#ttsDeleteSelectedBtn");
+        const selAll = root.querySelector("#ttsSelectAllChk");
+        if (delBtn) {
+            delBtn.style.display = count > 0 ? "inline-flex" : "none";
+            delBtn.textContent = `🗑️ Delete Selected (${count})`;
+        }
+        if (selAll) {
+            selAll.disabled = files.length === 0;
+            selAll.checked = files.length > 0 && count === files.length;
+            selAll.indeterminate = count > 0 && count < files.length;
+        }
+    },
+
+    async deleteSelectedHistory() {
+        const filenames = [...this.state.selectedFilenames];
+        if (filenames.length === 0) return;
+        if (!confirm(`Are you sure you want to delete ${filenames.length} selected audio file(s) from your local disk?`)) {
+            return;
+        }
+
+        try {
+            const res = await fetch("/api/tts/delete", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ filenames })
+            });
+            const result = await this.parseJsonResponse(res, "/api/tts/delete");
+            if (!res.ok || !result.success) {
+                throw new Error(result.error || "Could not delete selected files");
+            }
+
+            if (this.state.currentAudio && filenames.includes(this.state.currentAudio.filename)) {
+                const player = this.container.querySelector("#ttsAudioPlayer");
+                player.pause();
+                player.src = "";
+                this.state.currentAudio = null;
+                this.state.activeHistoryFilename = null;
+                this.container.querySelector("#ttsActiveTitle").textContent = "No audio selected";
+                this.container.querySelector("#ttsActiveMeta").textContent = "";
+                this.container.querySelector("#ttsPlayerActions").style.display = "none";
+            }
+
+            this.state.selectedFilenames.clear();
+            this.app.showToast(`Deleted ${result.deletedCount ?? filenames.length} audio file(s)`, "success");
+            this.app.log(this.id, `Bulk deleted ${result.deletedCount ?? filenames.length} audio file(s)`, { filenames });
+            await this.loadHistory();
+        } catch (err) {
+            this.app.showToast(`Bulk delete failed: ${err.message}`, "error");
         }
     },
 

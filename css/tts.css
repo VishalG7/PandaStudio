@@ -366,6 +366,30 @@
     background: var(--primary-light);
 }
 
+.tts-history-item.is-selected {
+    border-color: rgba(239, 68, 68, 0.55);
+    background: rgba(239, 68, 68, 0.06);
+}
+
+.tts-select-chk {
+    width: 15px;
+    height: 15px;
+    cursor: pointer;
+    flex-shrink: 0;
+    accent-color: #ef4444;
+}
+
+.tts-select-all-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
 .tts-history-play-btn {
     width: 30px;
     height: 30px;

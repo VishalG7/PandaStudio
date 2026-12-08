@@ -17,7 +17,8 @@ export const SrtModule = {
         isGenerating: false,
         currentFilename: null,
         currentSrtText: "",
-        history: []
+        history: [],
+        selectedFilenames: new Set()
     },
 
     async init(container, app) {
@@ -153,7 +154,14 @@ export const SrtModule = {
 
                         <div class="srt-history-header">
                             <span>Saved Subtitle Files (<code>subtitles/</code>)</span>
-                            <button type="button" class="btn btn-sm" id="srtRefreshHistoryBtn" style="padding:2px 8px; font-size:11.5px;">🔄 Refresh</button>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <label class="srt-select-all-label" title="Select all subtitle files">
+                                    <input type="checkbox" id="srtSelectAllChk">
+                                    <span>Select All</span>
+                                </label>
+                                <button type="button" class="btn btn-sm btn-danger" id="srtDeleteSelectedBtn" style="display:none; padding:2px 8px; font-size:11.5px;">🗑️ Delete Selected (0)</button>
+                                <button type="button" class="btn btn-sm" id="srtRefreshHistoryBtn" style="padding:2px 8px; font-size:11.5px;">🔄 Refresh</button>
+                            </div>
                         </div>
 
                         <div class="srt-history-list" id="srtHistoryList">
@@ -197,6 +205,8 @@ export const SrtModule = {
         root.querySelector("#srtCopyBtn").onclick = () => this.copyCurrentSrt();
         root.querySelector("#srtSaveEditsBtn").onclick = () => this.saveEdits();
         root.querySelector("#srtRefreshHistoryBtn").onclick = () => this.loadHistory(true);
+        root.querySelector("#srtSelectAllChk").onchange = e => this.toggleSelectAll(e.target.checked);
+        root.querySelector("#srtDeleteSelectedBtn").onclick = () => this.deleteSelectedSrt();
         root.querySelector("#srtOpenFolderBtn").onclick = () => this.openSubtitlesFolder();
 
         const editor = root.querySelector("#srtEditorTextarea");
@@ -397,18 +407,27 @@ export const SrtModule = {
     renderHistory(files) {
         const list = this.container.querySelector("#srtHistoryList");
         if (!list) return;
+
+        const validSet = new Set((files || []).map(f => f.filename));
+        for (const name of [...this.state.selectedFilenames]) {
+            if (!validSet.has(name)) this.state.selectedFilenames.delete(name);
+        }
+        this.updateBulkDeleteUI(files);
+
         if (!files || files.length === 0) {
             list.innerHTML = `<div class="srt-empty-history">No .srt files generated yet.</div>`;
             return;
         }
         list.innerHTML = "";
         files.forEach(item => {
+            const isSelected = this.state.selectedFilenames.has(item.filename);
             const row = document.createElement("div");
-            row.className = `srt-history-item ${this.state.currentFilename === item.filename ? "active" : ""}`;
+            row.className = `srt-history-item ${this.state.currentFilename === item.filename ? "active" : ""} ${isSelected ? "is-selected" : ""}`;
             const sizeKb = (item.size / 1024).toFixed(1) + " KB";
             const dateStr = item.createdAt ? new Date(item.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
 
             row.innerHTML = `
+                <input type="checkbox" class="srt-select-chk" ${isSelected ? "checked" : ""} title="Select for bulk delete">
                 <div class="srt-history-info">
                     <div class="srt-history-name" title="${this.escapeHtml(item.filename)}">📄 ${this.escapeHtml(item.filename)}</div>
                     <div class="srt-history-meta">${dateStr} • ${sizeKb}</div>
@@ -420,6 +439,16 @@ export const SrtModule = {
                 </div>
             `;
 
+            row.querySelector(".srt-select-chk").onchange = (e) => {
+                e.stopPropagation();
+                if (e.target.checked) {
+                    this.state.selectedFilenames.add(item.filename);
+                } else {
+                    this.state.selectedFilenames.delete(item.filename);
+                }
+                row.classList.toggle("is-selected", e.target.checked);
+                this.updateBulkDeleteUI(files);
+            };
             row.querySelector(".srt-load-btn").onclick = () => this.openHistoryFile(item);
             row.querySelector(".srt-dl-btn").onclick = () => this.downloadSrtUrl(item.url, item.filename);
             row.querySelector(".srt-del-btn").onclick = () => this.deleteSrt(item.filename);
@@ -540,11 +569,67 @@ export const SrtModule = {
                     this.state.currentFilename = null;
                     this.container.querySelector("#srtSaveEditsBtn").disabled = true;
                 }
+                this.state.selectedFilenames.delete(filename);
                 this.app.showToast(`Deleted ${filename}`, "success");
                 await this.loadHistory();
             }
         } catch (err) {
             this.app.showToast(`Delete failed: ${err.message}`, "error");
+        }
+    },
+
+    toggleSelectAll(checked) {
+        const files = this.state.history || [];
+        if (checked) {
+            files.forEach(f => this.state.selectedFilenames.add(f.filename));
+        } else {
+            this.state.selectedFilenames.clear();
+        }
+        this.renderHistory(files);
+    },
+
+    updateBulkDeleteUI(files = this.state.history || []) {
+        const root = this.container;
+        if (!root) return;
+        const count = this.state.selectedFilenames.size;
+        const delBtn = root.querySelector("#srtDeleteSelectedBtn");
+        const selAll = root.querySelector("#srtSelectAllChk");
+        if (delBtn) {
+            delBtn.style.display = count > 0 ? "inline-flex" : "none";
+            delBtn.textContent = `🗑️ Delete Selected (${count})`;
+        }
+        if (selAll) {
+            selAll.disabled = files.length === 0;
+            selAll.checked = files.length > 0 && count === files.length;
+            selAll.indeterminate = count > 0 && count < files.length;
+        }
+    },
+
+    async deleteSelectedSrt() {
+        const filenames = [...this.state.selectedFilenames];
+        if (filenames.length === 0) return;
+        if (!confirm(`Delete ${filenames.length} selected subtitle file(s) from disk?`)) return;
+
+        try {
+            const res = await fetch("/api/srt/delete", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ filenames })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                throw new Error(data.error || "Could not delete selected files");
+            }
+            if (this.state.currentFilename && filenames.includes(this.state.currentFilename)) {
+                this.state.currentFilename = null;
+                this.container.querySelector("#srtSaveEditsBtn").disabled = true;
+            }
+            this.state.selectedFilenames.clear();
+            this.app.showToast(`Deleted ${data.deletedCount ?? filenames.length} subtitle file(s)`, "success");
+            this.app.log(this.id, `Bulk deleted ${data.deletedCount ?? filenames.length} subtitle file(s)`, { filenames });
+            await this.loadHistory();
+        } catch (err) {
+            this.app.showToast(`Bulk delete failed: ${err.message}`, "error");
         }
     },
 

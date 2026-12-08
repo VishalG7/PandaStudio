@@ -283,6 +283,30 @@
     background: var(--primary-light);
 }
 
+.srt-history-item.is-selected {
+    border-color: rgba(239, 68, 68, 0.55);
+    background: rgba(239, 68, 68, 0.06);
+}
+
+.srt-select-chk {
+    width: 15px;
+    height: 15px;
+    cursor: pointer;
+    flex-shrink: 0;
+    accent-color: #ef4444;
+}
+
+.srt-select-all-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
 .srt-history-info {
     flex: 1;
     min-width: 0;

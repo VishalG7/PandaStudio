@@ -7,6 +7,7 @@ added_files = [
     ('favicon.svg', '.'),
     ('config.json', '.'),
     ('panda.properties', '.'),
+    ('song_worker.py', '.'),
     ('css', 'css'),
     ('js', 'js'),
 ]
