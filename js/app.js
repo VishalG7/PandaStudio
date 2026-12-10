@@ -82,7 +82,31 @@ class AppKernel {
 
         navContainer.innerHTML = "";
 
+        // Group 4th, 6th, and 7th menu options under a dedicated "Tools" dropdown
+        const groupedIds = new Set(["grid-splitter", "srt", "yt-info"]);
+        const groupedMods = [];
+        let toolsInserted = false;
+
+        const toolsWrap = document.createElement("div");
+        toolsWrap.className = "nav-more-wrap";
+        toolsWrap.id = "navToolsWrap";
+        toolsWrap.innerHTML = `
+            <button type="button" class="nav-tab nav-more-btn" id="navToolsBtn" title="Tools & Utilities">
+                <span id="navToolsLabel">🧰 Tools ▾</span>
+            </button>
+            <div class="nav-more-menu" id="navToolsMenu"></div>
+        `;
+
         this.modules.forEach(mod => {
+            if (groupedIds.has(mod.id)) {
+                groupedMods.push(mod);
+                if (!toolsInserted) {
+                    navContainer.appendChild(toolsWrap);
+                    toolsInserted = true;
+                }
+                return;
+            }
+
             const tabBtn = document.createElement("button");
             tabBtn.className = `nav-tab ${this.activeModuleId === mod.id ? "active" : ""}`;
             tabBtn.id = `tab-${mod.id}`;
@@ -95,6 +119,28 @@ class AppKernel {
 
             navContainer.appendChild(tabBtn);
         });
+
+        const toolsBtn = toolsWrap.querySelector("#navToolsBtn");
+        const toolsMenu = toolsWrap.querySelector("#navToolsMenu");
+        groupedMods.forEach(mod => {
+            const menuItem = document.createElement("button");
+            menuItem.type = "button";
+            menuItem.className = `nav-more-item ${this.activeModuleId === mod.id ? "active" : ""}`;
+            menuItem.setAttribute("data-target", mod.id);
+            menuItem.innerHTML = `${mod.icon ? `<span class="tab-icon">${mod.icon}</span>` : ""}<span>${mod.name}</span>`;
+            menuItem.onclick = e => {
+                e.stopPropagation();
+                toolsMenu.classList.remove("open");
+                this.switchModule(mod.id);
+            };
+            toolsMenu.appendChild(menuItem);
+        });
+
+        toolsBtn.onclick = e => {
+            e.stopPropagation();
+            document.getElementById("navMoreMenu")?.classList.remove("open");
+            toolsMenu.classList.toggle("open");
+        };
 
         // Create overflow "More ▾" wrapper inside navContainer
         const moreWrap = document.createElement("div");
@@ -113,6 +159,7 @@ class AppKernel {
         const moreMenu = moreWrap.querySelector("#navMoreMenu");
         moreBtn.onclick = e => {
             e.stopPropagation();
+            toolsMenu.classList.remove("open");
             moreMenu.classList.toggle("open");
         };
 
@@ -120,11 +167,33 @@ class AppKernel {
             this._navClickOutsideBound = true;
             document.addEventListener("click", () => {
                 document.getElementById("navMoreMenu")?.classList.remove("open");
+                document.getElementById("navToolsMenu")?.classList.remove("open");
             });
             window.addEventListener("resize", () => this.layoutNavigation());
         }
 
+        this.updateToolsDropdownUI();
         requestAnimationFrame(() => this.layoutNavigation());
+    }
+
+    updateToolsDropdownUI() {
+        const toolsBtn = document.getElementById("navToolsBtn");
+        const toolsLabel = document.getElementById("navToolsLabel");
+        const toolsMenu = document.getElementById("navToolsMenu");
+        if (!toolsBtn || !toolsLabel || !toolsMenu) return;
+
+        let activeMod = null;
+        toolsMenu.querySelectorAll(".nav-more-item").forEach(item => {
+            const targetId = item.getAttribute("data-target");
+            const isActive = targetId === this.activeModuleId;
+            item.classList.toggle("active", isActive);
+            if (isActive) activeMod = this.modules.get(targetId);
+        });
+
+        toolsBtn.classList.toggle("active", Boolean(activeMod));
+        toolsLabel.textContent = activeMod
+            ? `${activeMod.icon || ""} ${activeMod.name} ▾`
+            : "🧰 Tools ▾";
     }
 
     layoutNavigation() {
@@ -362,10 +431,11 @@ class AppKernel {
         this.activeModuleId = targetId;
         window.location.hash = targetId;
 
-        // Update nav tabs
+        // Update nav tabs & Tools dropdown
         document.querySelectorAll(".nav-tab").forEach(tab => {
             tab.classList.toggle("active", tab.getAttribute("data-target") === targetId);
         });
+        this.updateToolsDropdownUI();
         this.layoutNavigation();
 
         const activeMod = this.modules.get(targetId);

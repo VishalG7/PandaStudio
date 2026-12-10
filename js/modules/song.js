@@ -3,7 +3,7 @@
  * Reuses local ComfyUI ACE-Step 1.5 models to generate full songs from lyrics + style tags.
  */
 
-import { App } from "../app.js?v=36";
+import { App } from "../app.js?v=48";
 
 const STYLE_PRESETS = [
     { label: "Pop", tags: "upbeat pop, catchy synth, crisp drums, melodic vocals" },

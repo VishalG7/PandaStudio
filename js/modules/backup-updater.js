@@ -5,7 +5,7 @@
  * sets remaining fields to current date/time defaults, and saves back to disk or IndexedDB.
  */
 
-import { App } from "../app.js?v=36";
+import { App } from "../app.js?v=48";
 import { dbPut, dbGetAll } from "../utils/db.js?v=28";
 
 export const BackupUpdaterModule = {

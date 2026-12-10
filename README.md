@@ -21,13 +21,14 @@ A high-performance, offline-first, zero-cloud desktop web platform designed for 
 - [⚙️ Port Configuration](#-port-configuration)
 - [🏛 Architecture & Modularity](#-architecture--modularity)
 - [🛠 Built-In Modules (Tab Order)](#-built-in-modules-tab-order)
-  - [Tab 1: 📋 Image & Text Library (`library`)](#tab-1--image--text-library-library)
-  - [Tab 2: ✂️ 4-Panel Image Trimmer (`trimmer`)](#tab-2-️-4-panel-image-trimmer-trimmer)
+  - [Tab 1: 📋 Prompts Library (`library`)](#tab-1--prompts-library-library)
+  - [Tab 2: ✂️ Image Trimer (`trimmer`)](#tab-2-️-image-trimer-trimmer)
   - [Tab 3: 🔄 Backup JSON Updater & Sync (`backup-updater`)](#tab-3--backup-json-updater--sync-backup-updater)
-  - [Tab 4: 🪟 Grid Slicer (N-Tiles) (`grid-splitter`)](#tab-4--grid-slicer-n-tiles-grid-splitter)
+  - [🧰 Tools Dropdown (`grid-splitter`, `srt`, `yt-info`)](#tab-4--grid-slicer-n-tiles-grid-splitter)
+    - [Grid Slicer (N-Tiles) (`grid-splitter`)](#tab-4--grid-slicer-n-tiles-grid-splitter)
+    - [Offline SRT Subtitles (`srt`)](#tab-6--offline-srt-subtitles-srt)
+    - [YouTube Video Info (`yt-info`)](#tab-7--youtube-video-info-yt-info)
   - [Tab 5: 🎙️ Text to Speech (`tts`)](#tab-5-️-text-to-speech-tts)
-  - [Tab 6: 💬 Offline SRT Subtitles (`srt`)](#tab-6--offline-srt-subtitles-srt)
-  - [Tab 7: 📺 YouTube Video Info (`yt-info`)](#tab-7--youtube-video-info-yt-info)
   - [Tab 8: 🎵 Offline Song Generator (`song`)](#tab-8--offline-song-generator-song)
   - [Tab 9: ✨ Gemini Video Studio (`gemini-video`)](#tab-9--gemini-video-studio-gemini-video)
 - [🌟 Global Platform Features](#-global-platform-features)
@@ -146,7 +147,7 @@ Panda Studio uses a centralized **Micro-Kernel Architecture** (`js/app.js`):
 
 ## 🛠 Built-In Modules (Tab Order)
 
-### Tab 1: 📋 Image & Text Library (`library`)
+### Tab 1: 📋 Prompts Library (`library`)
 Full image-prompt catalogue and asset management system:
 - **Client IndexedDB:** Stores binary image `Blob`s and metadata locally (`LocalImageTextLibrary`, version 1).
 - **Task Completion & Done State (Greyed-Out):** One-click completion toggle (`○` / `✓`) directly on card headers. Completed items are visually greyed out with title strikethrough, subtle contrast, and green `✓ Done` pills. Includes sidebar filters (`⏳ Pending` / `✅ Done`) and multi-item bulk completion actions.
@@ -160,7 +161,7 @@ Full image-prompt catalogue and asset management system:
 
 ---
 
-### Tab 2: ✂️ 4-Panel Image Trimmer (`trimmer`)
+### Tab 2: ✂️ Image Trimer (`trimmer`)
 Computer-vision panel splitter for 2×2 composite images:
 - **Intelligent Gutter & Edge Removal:** Pinpoints and trims white dividing lines and outer margins.
 - **Sequence Naming & Multi-Image Batch Trimming:** Automatically detects range numbers from source file names (e.g. `1-4.jpg` → `1.jpg`–`4.jpg`, `5-8.jpg` → `5.jpg`–`8.jpg`, `9-12.jpg` → `9.jpg`–`12.jpg`) or supports custom starting integers. Supports selecting/dropping **multiple** 2×2 images at once to process in sequence via a Batch Queue while retaining single-image trimming.
@@ -250,8 +251,8 @@ Automate video generation on `gemini.google.com/app` using Playwright + Chrome a
 - **Recurring Timers (Max 3):** Configured in Settings with a custom name (up to 10 chars), start time, and fixed hour interval. Persisted in `config.json` with a fixed anchor timestamp so schedules stay accurate across restarts and midnight rollovers, rendered in distinct neon pills with remaining countdown and red urgent blinking under 30 minutes.
 - **Opening Splash Loader:** Smooth animated boot splash (`#appBootLoader`) shown immediately on startup while local IndexedDB data loads in parallel.
 
-### Scalable Navigation Bar (`More ▾`)
-- Automatically measures available header space and tucks overflowing tabs into a **`More (N) ▾`** dropdown menu so additional tools never crowd the toolbar.
+### Scalable Navigation Bar (`🧰 Tools ▾` & `More ▾`)
+- Groups **Grid Slicer**, **SRT Subtitles**, and **YT Info** under a dedicated **`🧰 Tools ▾`** dropdown menu, and automatically tucks any overflowing top-level tabs into **`More (N) ▾`** on narrower screens.
 
 ### Settings & Profile Modal
 Accessible via the gear icon (`⚙️`) in the top-left header:

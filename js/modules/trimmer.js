@@ -8,7 +8,7 @@ import { App } from "../app.js";
 
 export const TrimmerModule = {
     id: "trimmer",
-    name: "4-Panel Image Trimmer",
+    name: "Image Trimer",
     icon: "✂️",
 
     state: {

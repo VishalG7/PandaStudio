@@ -4,7 +4,7 @@
  * and automates https://gemini.google.com/app via Playwright Chrome to save .mp4 videos locally.
  */
 
-import { App } from "../app.js?v=36";
+import { App } from "../app.js?v=48";
 import { openDatabase, dbGetAll, dbPut } from "../utils/db.js?v=28";
 
 export const GeminiVideoModule = {

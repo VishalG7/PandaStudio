@@ -4,7 +4,7 @@
  * and renders a rich metadata dashboard.
  */
 
-import { App } from "../app.js?v=36";
+import { App } from "../app.js?v=48";
 
 const YT_HISTORY_KEY = "panda_studio_yt_history";
 

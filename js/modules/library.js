@@ -6,11 +6,11 @@
  */
 
 import { openDatabase, dbPut, dbGetAll, dbDelete, dbClear } from "../utils/db.js?v=28";
-import { App } from "../app.js?v=36";
+import { App } from "../app.js?v=48";
 
 export const LibraryModule = {
     id: "library",
-    name: "Image & Text Library",
+    name: "Prompts Library",
     icon: "📋",
 
     state: {
