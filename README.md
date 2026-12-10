@@ -29,7 +29,9 @@ A high-performance, offline-first, zero-cloud desktop web platform designed for 
   - [Tab 6: 💬 Offline SRT Subtitles (`srt`)](#tab-6--offline-srt-subtitles-srt)
   - [Tab 7: 📺 YouTube Video Info (`yt-info`)](#tab-7--youtube-video-info-yt-info)
   - [Tab 8: 🎵 Offline Song Generator (`song`)](#tab-8--offline-song-generator-song)
+  - [Tab 9: ✨ Gemini Video Studio (`gemini-video`)](#tab-9--gemini-video-studio-gemini-video)
 - [🌟 Global Platform Features](#-global-platform-features)
+  - [Windows Background Startup Service](#windows-background-startup-service)
   - [Static Footer Status Bar & Recurring Timers](#static-footer-status-bar--recurring-timers)
   - [Settings & Profile Modal](#settings--profile-modal)
   - [Light ☀️ / Dark 🌙 Theme Engine](#light-️--dark--theme-engine)
@@ -153,7 +155,8 @@ Full image-prompt catalogue and asset management system:
 - **Group Management with Drag-and-Drop Reorder & Cascade Deletion:** Drag and drop groups in the left sidebar (`⋮⋮` handle) to manually rearrange their order (persisted in IndexedDB). Deleting a group automatically purges all items assigned to that group to prevent orphaned ghost items.
 - **Multi-Action Clipboard & Card Shortcuts:** Copy Image (auto-normalizes to standard PNG format), Copy Text, or Copy Both in one click. Direct `📋 Image` and `📝 Text` quick-copy buttons are placed on every item card so you can copy without opening the detail modal.
 - **Auto-Mark Done on Copy:** Optional toggle in `⚙️ Settings` (`Auto-Mark Done on Copy`) that automatically marks an item as Done once both its text and image have been copied.
-- **Automated Debounced Backup & Retention Cleanup:** Edits in Tab 1 automatically sync to `backups/library-backup-auto.json` after 5 seconds of inactivity. Manual `📤 Export / Backup` creates timestamped `backups/library-backup-YYYYMMDD_HHMMSS.json` snapshots, and the server automatically retains only the newest `max_backup_files` (default `5`, configurable in `config.json`) while cleaning up older snapshots.
+- **Automated Debounced Backup & Retention Cleanup:** Edits in Tab 1 automatically sync to `backups/library-backup-auto.json` after 5 seconds of inactivity. Manual `📤 Export / Backup` creates timestamped `backups/library-backup-YYYYMMDD_HHMMSS.json` snapshots, and the server automatically retains only the newest `max_backup_files` (default `5`, configurable in `panda.properties`) while cleaning up older snapshots.
+- **Compact 2-Column Item Editor:** Title + Group on one row, Drag/Paste Image + Preview side-by-side in 2 columns, and a tall 12+ line prompt editor.
 
 ---
 
@@ -227,7 +230,20 @@ Generate full songs with vocals & music completely offline from lyrics and style
 
 ---
 
+### Tab 9: ✨ Gemini Video Studio (`gemini-video`)
+Automate video generation on `gemini.google.com/app` using Playwright + Chrome and save `.mp4` outputs locally:
+- **Tab 1 Group Queue & Custom Mode:** Pick any Group from Tab 1 (loads pending/done items with thumbnails & prompts), select 1 or multiple items, or switch to **Custom Prompt** mode.
+- **Prompt Format & Persistent Animation Style:** Combines `<prefix> <scene description + image> <animation style>`, with a 5-line **Animation Style** box persisted across runs until manually changed.
+- **Multiple Google Profiles & Rotation:** Add and sign into multiple dedicated Chrome profiles (`🔑 Login Profile`), or enable **🔄 Rotate across signed-in profiles** for batch runs.
+- **Done Sync & Local History:** Optionally auto-marks Tab 1 items `Done ✓` on completion, includes per-item and bulk **✓ Mark Done** buttons, fast-detects Gemini capacity/limit messages, and plays/manages saved `.mp4` files in `videos/`.
+
+---
+
 ## 🌟 Global Platform Features
+
+### Windows Background Startup Service
+- Run [`install_startup_service.bat`](file:///d:/Developer/Web/LocalImageTextLibrary/install_startup_service.bat) once to register `PandaStudioService` in Windows Task Scheduler (`pythonw.exe server.py --no-browser` at user logon—no console window).
+- Run [`uninstall_startup_service.bat`](file:///d:/Developer/Web/LocalImageTextLibrary/uninstall_startup_service.bat) anytime to remove the startup task.
 
 ### Static Footer Status Bar & Recurring Timers
 - **Always-Visible Status Bar:** Fixed bottom footer displaying the active tab, live action/toast status indicator, rightmost clock, and recurring timers.
@@ -284,6 +300,13 @@ Accessible via the gear icon (`⚙️`) in the top-left header:
 | `GET` | `/api/song/progress` | Returns live download or song generation progress |
 | `GET` | `/api/song/history` | Lists saved songs in `songs/` |
 | `POST` | `/api/song/delete` | Deletes single or multiple saved songs from `songs/` |
+| `GET` | `/api/gemini/config` | Checks Playwright availability and configured Google profiles |
+| `POST` | `/api/gemini/profiles` | Adds or deletes named Gemini Chrome profiles |
+| `POST` | `/api/gemini/login` | Launches Chrome for one-time Google sign-in on a profile |
+| `POST` | `/api/gemini/generate` | Automates Gemini video generation and saves `.mp4` to `videos/` |
+| `GET` | `/api/gemini/progress` | Returns live Gemini video generation progress |
+| `GET` | `/api/gemini/history` | Lists saved `.mp4` videos in `videos/` |
+| `POST` | `/api/gemini/delete` | Deletes single or multiple saved videos from `videos/` |
 
 ---
 
@@ -335,7 +358,10 @@ LocalImageTextLibrary/
 ├── config.json                 # Runtime UI state (YT API key, recurring timers)
 ├── server.py                   # Python backend & PyInstaller-aware asset server
 ├── song_worker.py              # Offline ACE-Step 1.5 song synthesis worker
+├── gemini_video_worker.py      # Playwright + Chrome automation worker for Gemini Video
 ├── start.bat                   # Batch script to launch server with Python
+├── install_startup_service.bat # Registers silent Windows logon startup task
+├── uninstall_startup_service.bat # Removes Windows logon startup task
 ├── build_exe.bat               # One-click batch script to build PandaStudio.exe
 ├── PandaStudio.spec            # PyInstaller build specification
 ├── README.md                   # User documentation and guide
@@ -351,7 +377,8 @@ LocalImageTextLibrary/
 │   ├── tts.css                 # Tab 5: Text to Speech styling
 │   ├── srt.css                 # Tab 6: Offline SRT Subtitles styling
 │   ├── yt-info.css             # Tab 7: YouTube Video Info styling
-│   └── song.css                # Tab 8: Offline Song Generator styling
+│   ├── song.css                # Tab 8: Offline Song Generator styling
+│   └── gemini-video.css        # Tab 9: Gemini Video Studio styling
 ├── js/
 │   ├── app.js                  # Central App Kernel, router, logger, timers, theme engine
 │   ├── utils/
@@ -364,7 +391,8 @@ LocalImageTextLibrary/
 │       ├── tts.js              # Tab 5: Text to Speech module
 │       ├── srt.js              # Tab 6: Offline SRT Subtitles module
 │       ├── yt-info.js          # Tab 7: YouTube Video Info module
-│       └── song.js             # Tab 8: Offline Song Generator module
+│       ├── song.js             # Tab 8: Offline Song Generator module
+│       └── gemini-video.js     # Tab 9: Gemini Video Studio module
 └── backups/
     ├── *.json                  # Auto-saved and merged backup files
     └── logs/

@@ -29,6 +29,14 @@ audio/*
 subtitles/*
 !subtitles/.gitkeep
 
+# Generated songs & videos (never commit personal generated media)
+songs/
+videos/
+
+# Chrome login profiles for Gemini Video automation (never commit Google sessions/cookies)
+gemini_chrome_profile/
+gemini_chrome_profiles/
+
 # Operating System & IDE files
 Thumbs.db
 ehthumbs.db

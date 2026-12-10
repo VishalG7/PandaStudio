@@ -5,9 +5,9 @@ from pathlib import Path
 added_files = [
     ('index.html', '.'),
     ('favicon.svg', '.'),
-    ('config.json', '.'),
     ('panda.properties', '.'),
     ('song_worker.py', '.'),
+    ('gemini_video_worker.py', '.'),
     ('css', 'css'),
     ('js', 'js'),
 ]

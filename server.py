@@ -78,18 +78,41 @@ LOGS_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.logs_dir"))
 AUDIO_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.audio_dir"))
 SUBTITLES_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.subtitles_dir"))
 SONGS_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.songs_dir"))
+VIDEOS_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("storage.videos_dir"))
 CONFIG_FILE = EXE_DIR / "config.json"
 
 # Ensure runtime directories exist
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 SUBTITLES_DIR.mkdir(parents=True, exist_ok=True)
 SONGS_DIR.mkdir(parents=True, exist_ok=True)
+VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
+
+# When launched silently via pythonw.exe (no console attached), sys.stdout/stderr are None.
+# Redirect them to backups/logs/server-service.log so print() and HTTP logs never fail.
+if sys.stdout is None or sys.stderr is None:
+    try:
+        _service_log = open(LOGS_DIR / "server-service.log", "a", encoding="utf-8", errors="replace", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = _service_log
+        if sys.stderr is None:
+            sys.stderr = _service_log
+    except Exception:
+        if sys.stdout is None:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        if sys.stderr is None:
+            sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 SONG_COMFY_ROOT = Path(_STARTUP_PROPS.get("song.comfy_root") or "")
 SONG_COMFY_PYTHON = Path(_STARTUP_PROPS.get("song.comfy_python") or "")
 SONG_COMFY_MODELS_DIR = Path(_STARTUP_PROPS.get("song.comfy_models_dir") or "")
 SONG_AUTO_DOWNLOAD_MODELS = str(_STARTUP_PROPS.get("song.auto_download_models") or "false").strip().lower() in ("1", "true", "yes", "on")
 SONG_HF_BASE_URL = (_STARTUP_PROPS.get("song.hf_base_url") or "https://huggingface.co/Comfy-Org/ace_step_1.5_ComfyUI_files/resolve/main").rstrip("/")
+
+GEMINI_URL = _STARTUP_PROPS.get("gemini.url") or "https://gemini.google.com/app"
+GEMINI_PROFILE_DIR = _resolve_dir_prop(_STARTUP_PROPS.get("gemini.profile_dir") or "gemini_chrome_profile")
+GEMINI_PROFILES_ROOT = EXE_DIR / "gemini_chrome_profiles"
+GEMINI_TIMEOUT_SECONDS = int(_STARTUP_PROPS["gemini.timeout_seconds"]) if _STARTUP_PROPS.get("gemini.timeout_seconds") else 360
 
 # Active host, port, and runtime configurables (loaded from panda.properties, overridden by ENV/CLI)
 CURRENT_HOST = _STARTUP_PROPS.get("server.host")
@@ -620,6 +643,14 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
             self.handle_song_download_models()
         elif clean_path == "/api/song/delete":
             self.handle_song_delete()
+        elif clean_path == "/api/gemini/login":
+            self.handle_gemini_login()
+        elif clean_path == "/api/gemini/profiles":
+            self.handle_gemini_profiles()
+        elif clean_path == "/api/gemini/generate":
+            self.handle_gemini_generate()
+        elif clean_path == "/api/gemini/delete":
+            self.handle_gemini_delete()
         else:
             self.send_json_response(
                 {"success": False, "error": f"Endpoint not found: {clean_path}"}, 404
@@ -645,6 +676,8 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
                 target_dir = SUBTITLES_DIR
             elif folder_target == "songs":
                 target_dir = SONGS_DIR
+            elif folder_target == "videos":
+                target_dir = VIDEOS_DIR
             elif folder_target == "backups":
                 target_dir = BACKUP_DIR
             else:
@@ -877,8 +910,20 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
         elif clean_path == "/api/song/progress":
             self.handle_get_song_progress()
             return
+        elif clean_path == "/api/gemini/config":
+            self.handle_get_gemini_config()
+            return
+        elif clean_path == "/api/gemini/history":
+            self.handle_get_gemini_history()
+            return
+        elif clean_path == "/api/gemini/progress":
+            self.handle_get_gemini_progress()
+            return
         if clean_path.startswith("/subtitles/"):
             self.handle_srt_download()
+            return
+        if clean_path.startswith("/videos/") or clean_path.startswith("/api/videos/"):
+            self.handle_audio_stream(base_dir=VIDEOS_DIR, prefix="/videos/")
             return
         if clean_path.startswith("/songs/") or clean_path.startswith("/api/songs/"):
             self.handle_audio_stream(base_dir=SONGS_DIR, prefix="/songs/")
@@ -895,6 +940,9 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
 
     def do_HEAD(self):
         clean_path = self.path.split("?")[0].rstrip("/")
+        if clean_path.startswith("/videos/") or clean_path.startswith("/api/videos/"):
+            self.handle_audio_stream(is_head=True, base_dir=VIDEOS_DIR, prefix="/videos/")
+            return
         if clean_path.startswith("/songs/") or clean_path.startswith("/api/songs/"):
             self.handle_audio_stream(is_head=True, base_dir=SONGS_DIR, prefix="/songs/")
             return
@@ -954,8 +1002,16 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
 
         content_length = (end - start) + 1
 
+        ext = target_file.suffix.lower()
+        mime_type = {
+            ".mp4": "video/mp4",
+            ".webm": "video/webm",
+            ".wav": "audio/wav",
+            ".ogg": "audio/ogg",
+        }.get(ext, "audio/mpeg")
+
         self.send_response(status_code)
-        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Type", mime_type)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(content_length))
         self.send_header("Cache-Control", "no-cache")
@@ -2130,6 +2186,328 @@ class LocalLibraryHandler(SimpleHTTPRequestHandler):
 
             threading.Thread(target=_run_worker, daemon=True).start()
             self.send_json_response({"success": True, "jobId": job_id, "filename": output_path.name})
+        except Exception as e:
+            self.send_json_response({"success": False, "error": str(e)}, 500)
+
+    def _get_gemini_worker_script(self):
+        p = BUNDLE_DIR / "gemini_video_worker.py"
+        return p if p.exists() else (EXE_DIR / "gemini_video_worker.py")
+
+    def _get_gemini_profiles(self):
+        profiles = [
+            {
+                "id": "default",
+                "name": "Default Profile",
+                "path": str(GEMINI_PROFILE_DIR),
+                "initialized": GEMINI_PROFILE_DIR.exists() and any(GEMINI_PROFILE_DIR.iterdir()),
+                "isDefault": True,
+            }
+        ]
+        cfg = self._read_config_dict()
+        extra = cfg.get("gemini_profiles")
+        if isinstance(extra, list):
+            for p in extra:
+                if not isinstance(p, dict) or not p.get("id"):
+                    continue
+                pid = re.sub(r"[^A-Za-z0-9_-]+", "_", str(p["id"])).strip("_")
+                if not pid or pid == "default":
+                    continue
+                p_dir = GEMINI_PROFILES_ROOT / pid
+                profiles.append({
+                    "id": pid,
+                    "name": str(p.get("name") or pid),
+                    "path": str(p_dir),
+                    "initialized": p_dir.exists() and any(p_dir.iterdir()),
+                    "isDefault": False,
+                })
+        return profiles
+
+    def _resolve_gemini_profile_dir(self, profile_id):
+        pid = str(profile_id or "default").strip()
+        for p in self._get_gemini_profiles():
+            if p["id"] == pid:
+                return Path(p["path"]), p["name"]
+        return GEMINI_PROFILE_DIR, "Default Profile"
+
+    def handle_get_gemini_config(self):
+        try:
+            import playwright  # noqa: F401
+            pw_ok = True
+        except ImportError:
+            pw_ok = False
+        profiles = self._get_gemini_profiles()
+        self.send_json_response({
+            "success": True,
+            "playwrightAvailable": pw_ok,
+            "profileInitialized": any(p["initialized"] for p in profiles),
+            "profiles": [
+                {
+                    "id": p["id"],
+                    "name": p["name"],
+                    "initialized": p["initialized"],
+                    "isDefault": p["isDefault"],
+                }
+                for p in profiles
+            ],
+            "videosDir": str(VIDEOS_DIR),
+        })
+
+    def handle_gemini_profiles(self):
+        import shutil
+        import uuid
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body.decode("utf-8"))
+            action = str(payload.get("action") or "").strip().lower()
+
+            cfg = self._read_config_dict()
+            extra = cfg.get("gemini_profiles")
+            if not isinstance(extra, list):
+                extra = []
+
+            if action == "add":
+                name = str(payload.get("name") or "").strip()[:32]
+                if not name:
+                    self.send_json_response({"success": False, "error": "Profile name is required"}, 400)
+                    return
+                slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "account"
+                pid = f"{slug}_{uuid.uuid4().hex[:4]}"
+                p_dir = GEMINI_PROFILES_ROOT / pid
+                p_dir.mkdir(parents=True, exist_ok=True)
+                extra.append({"id": pid, "name": name})
+                cfg["gemini_profiles"] = extra
+                CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                self.send_json_response({"success": True, "createdId": pid, "profiles": self._get_gemini_profiles()})
+                return
+
+            if action == "delete":
+                pid = str(payload.get("id") or "").strip()
+                if not pid or pid == "default":
+                    self.send_json_response({"success": False, "error": "Cannot delete Default Profile"}, 400)
+                    return
+                cfg["gemini_profiles"] = [p for p in extra if p.get("id") != pid]
+                CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                p_dir = GEMINI_PROFILES_ROOT / pid
+                if p_dir.exists():
+                    shutil.rmtree(p_dir, ignore_errors=True)
+                self.send_json_response({"success": True, "profiles": self._get_gemini_profiles()})
+                return
+
+            self.send_json_response({"success": False, "error": f"Unknown action: {action}"}, 400)
+        except Exception as e:
+            self.send_json_response({"success": False, "error": str(e)}, 500)
+
+    def handle_gemini_login(self):
+        import subprocess
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body.decode("utf-8")) if body.strip() else {}
+            profile_dir, profile_name = self._resolve_gemini_profile_dir(payload.get("profileId"))
+            profile_dir.mkdir(parents=True, exist_ok=True)
+
+            worker = self._get_gemini_worker_script()
+            subprocess.Popen([
+                sys.executable,
+                str(worker),
+                "--mode", "login",
+                "--profile-dir", str(profile_dir),
+                "--gemini-url", GEMINI_URL,
+            ])
+            self.send_json_response({"success": True, "profileName": profile_name})
+        except Exception as e:
+            self.send_json_response({"success": False, "error": str(e)}, 500)
+
+    def handle_get_gemini_history(self):
+        try:
+            VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+            files = []
+            for f in VIDEOS_DIR.iterdir():
+                if f.is_file() and f.suffix.lower() in (".mp4", ".webm"):
+                    stat = f.stat()
+                    meta = {}
+                    meta_path = f.with_suffix(".json")
+                    if meta_path.exists():
+                        try:
+                            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                        except Exception:
+                            pass
+                    files.append({
+                        "filename": f.name,
+                        "url": f"/videos/{f.name}",
+                        "size": stat.st_size,
+                        "createdAt": meta.get("createdAt") or int(stat.st_mtime * 1000),
+                        "title": meta.get("title") or f.stem,
+                        "prompt": meta.get("prompt") or "",
+                    })
+            files.sort(key=lambda x: x["createdAt"], reverse=True)
+            self.send_json_response({"success": True, "files": files})
+        except Exception as e:
+            self.send_json_response({"success": False, "error": str(e)}, 500)
+
+    def handle_get_gemini_progress(self):
+        from urllib.parse import parse_qs
+        qs = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+        job_id = Path((qs.get("jobId") or [""])[0]).name
+        if not job_id:
+            self.send_json_response({"status": "idle", "percent": 0, "stage": "", "detail": ""})
+            return
+        prog_path = VIDEOS_DIR / f".progress_{job_id}.json"
+        if not prog_path.exists():
+            self.send_json_response({"status": "running", "percent": 2, "stage": "Starting Gemini worker...", "detail": ""})
+            return
+        try:
+            self.send_json_response(json.loads(prog_path.read_text(encoding="utf-8")))
+        except Exception:
+            self.send_json_response({"status": "running", "percent": 5, "stage": "Working...", "detail": ""})
+
+    def handle_gemini_delete(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            if content_length <= 0:
+                self.send_json_response({"success": False, "error": "Empty body"}, 400)
+                return
+            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
+            names = self._extract_delete_filenames(payload)
+            if not names:
+                self.send_json_response({"success": False, "error": "Filename(s) required"}, 400)
+                return
+            deleted_files = []
+            for clean_name in names:
+                target = VIDEOS_DIR / clean_name
+                meta_target = target.with_suffix(".json")
+                removed = False
+                if target.exists() and target.is_file():
+                    target.unlink()
+                    removed = True
+                if meta_target.exists() and meta_target.is_file():
+                    meta_target.unlink()
+                if removed:
+                    deleted_files.append(clean_name)
+            self.send_json_response({
+                "success": True,
+                "deleted": len(deleted_files) > 0,
+                "deletedCount": len(deleted_files),
+                "deletedFiles": deleted_files,
+            })
+        except Exception as e:
+            self.send_json_response({"success": False, "error": str(e)}, 500)
+
+    def handle_gemini_generate(self):
+        import base64
+        import subprocess
+        import uuid
+
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body.decode("utf-8"))
+            items = payload.get("items") or []
+            if not items:
+                self.send_json_response({"success": False, "error": "No items provided"}, 400)
+                return
+
+            VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+            job_id = uuid.uuid4().hex[:10]
+            temp_imgs = []
+            prepared_items = []
+
+            for idx, it in enumerate(items, start=1):
+                img_path = ""
+                b64_str = it.get("imageBase64") or ""
+                if isinstance(b64_str, str) and b64_str.startswith("data:") and "," in b64_str:
+                    header, b64_data = b64_str.split(",", 1)
+                    ext = ".png" if "png" in header.lower() else ".jpg"
+                    img_file = VIDEOS_DIR / f".tmp_img_{job_id}_{idx}{ext}"
+                    img_file.write_bytes(base64.b64decode(b64_data))
+                    img_path = str(img_file)
+                    temp_imgs.append(img_file)
+                prepared_items.append({
+                    "id": it.get("id") or "",
+                    "title": it.get("title") or f"item_{idx}",
+                    "text": it.get("text") or "",
+                    "imagePath": img_path,
+                })
+
+            selected_profile_dir, _ = self._resolve_gemini_profile_dir(payload.get("profileId"))
+            rotate_profiles = bool(payload.get("rotateProfiles", False))
+            if rotate_profiles:
+                all_profiles = self._get_gemini_profiles()
+                init_dirs = [p["path"] for p in all_profiles if p["initialized"]]
+                profile_dirs = init_dirs if init_dirs else [str(selected_profile_dir)]
+            else:
+                profile_dirs = [str(selected_profile_dir)]
+
+            job_file = VIDEOS_DIR / f".job_{job_id}.json"
+            prog_file = VIDEOS_DIR / f".progress_{job_id}.json"
+            job_file.write_text(json.dumps({
+                "items": prepared_items,
+                "videosDir": str(VIDEOS_DIR),
+                "profileDirs": profile_dirs,
+                "promptPrefix": str(payload.get("promptPrefix") or "").strip(),
+                "animationStyle": str(payload.get("animationStyle") or "").strip(),
+                "headless": bool(payload.get("headless", False)),
+            }, ensure_ascii=False), encoding="utf-8")
+            prog_file.write_text(json.dumps({
+                "status": "running",
+                "percent": 2,
+                "stage": "Launching Gemini Playwright worker...",
+                "detail": f"{len(prepared_items)} item(s)",
+            }), encoding="utf-8")
+
+            worker = self._get_gemini_worker_script()
+
+            def _run_gv():
+                try:
+                    proc = subprocess.run(
+                        [
+                            sys.executable,
+                            str(worker),
+                            "--mode", "generate",
+                            "--profile-dir", str(selected_profile_dir),
+                            "--gemini-url", GEMINI_URL,
+                            "--job-file", str(job_file),
+                            "--progress-file", str(prog_file),
+                            "--timeout-seconds", str(GEMINI_TIMEOUT_SECONDS),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                    )
+                    if proc.returncode != 0:
+                        existing_error = False
+                        try:
+                            cur_prog = json.loads(prog_file.read_text(encoding="utf-8"))
+                            existing_error = cur_prog.get("status") == "error" and bool(cur_prog.get("detail"))
+                        except Exception:
+                            pass
+                        if not existing_error:
+                            err_tail = (proc.stderr or proc.stdout or "Worker exited with error")[-400:]
+                            prog_file.write_text(json.dumps({
+                                "status": "error",
+                                "percent": 0,
+                                "stage": "Gemini automation failed",
+                                "detail": err_tail,
+                            }), encoding="utf-8")
+                except Exception as ex:
+                    prog_file.write_text(json.dumps({
+                        "status": "error",
+                        "percent": 0,
+                        "stage": "Worker launch failed",
+                        "detail": str(ex),
+                    }), encoding="utf-8")
+                finally:
+                    for p in [job_file] + temp_imgs:
+                        try:
+                            if p.exists():
+                                p.unlink()
+                        except Exception:
+                            pass
+
+            threading.Thread(target=_run_gv, daemon=True).start()
+            self.send_json_response({"success": True, "jobId": job_id})
         except Exception as e:
             self.send_json_response({"success": False, "error": str(e)}, 500)
 

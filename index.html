@@ -19,12 +19,13 @@
     <!-- Stylesheets -->
     <link rel="stylesheet" href="css/app.css?v=36">
     <link rel="stylesheet" href="css/trimmer.css?v=28">
-    <link rel="stylesheet" href="css/library.css?v=28">
+    <link rel="stylesheet" href="css/library.css?v=45">
     <link rel="stylesheet" href="css/backup-updater.css?v=29">
     <link rel="stylesheet" href="css/tts.css?v=37">
     <link rel="stylesheet" href="css/srt.css?v=37">
     <link rel="stylesheet" href="css/yt-info.css?v=33">
     <link rel="stylesheet" href="css/song.css?v=38">
+    <link rel="stylesheet" href="css/gemini-video.css?v=43">
 
     <!-- JSZip for Client-side ZIP packaging -->
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -282,13 +283,14 @@
     <script type="module">
         import { App } from "./js/app.js?v=36";
         import { TrimmerModule } from "./js/modules/trimmer.js?v=28";
-        import { LibraryModule } from "./js/modules/library.js?v=36";
+        import { LibraryModule } from "./js/modules/library.js?v=45";
         import { GridSplitterModule } from "./js/modules/grid-splitter.js?v=28";
         import { BackupUpdaterModule } from "./js/modules/backup-updater.js?v=36";
         import { TtsModule } from "./js/modules/tts.js?v=37";
         import { SrtModule } from "./js/modules/srt.js?v=37";
         import { YtInfoModule } from "./js/modules/yt-info.js?v=36";
         import { SongModule } from "./js/modules/song.js?v=39";
+        import { GeminiVideoModule } from "./js/modules/gemini-video.js?v=47";
 
         // Wrap in async IIFE so we can use await without top-level await
         (async () => {
@@ -301,6 +303,7 @@
                 App.registerModule(SrtModule);
                 App.registerModule(YtInfoModule);
                 App.registerModule(SongModule);
+                App.registerModule(GeminiVideoModule);
                 App.initApp();
             } catch (err) {
                 var o = document.getElementById('errOverlay');

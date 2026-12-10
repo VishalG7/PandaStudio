@@ -243,62 +243,68 @@ export const LibraryModule = {
 
             <!-- MODAL: Item Create/Edit -->
             <div class="modal-backdrop" id="itemModal">
-                <div class="modal-window">
-                    <div class="modal-header">
+                <div class="modal-window item-modal-window">
+                    <div class="modal-header" style="padding:14px 20px;">
                         <h3 class="modal-title" id="itemModalTitle">New Item</h3>
                         <button class="modal-close-btn" id="closeItemModalBtn">×</button>
                     </div>
-                    <div class="modal-body">
-                        <div class="form-group">
-                            <label class="form-label" for="itemTitleInput">Title</label>
-                            <input type="text" id="itemTitleInput" class="form-input" placeholder="e.g. 1. Stick Insect or Scene Title">
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label" for="itemGroupSelect">Group</label>
-                            <select id="itemGroupSelect" class="form-select"></select>
+                    <div class="modal-body item-modal-body">
+                        <div class="item-modal-row-2">
+                            <div class="form-group">
+                                <label class="form-label" for="itemTitleInput">Title</label>
+                                <input type="text" id="itemTitleInput" class="form-input" placeholder="e.g. 1. Stick Insect or Scene Title">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="itemGroupSelect">Group</label>
+                                <select id="itemGroupSelect" class="form-select"></select>
+                            </div>
                         </div>
 
                         <div class="form-group">
                             <label class="form-label">Image (Paste, Drag & Drop, or Pick)</label>
-                            <div class="paste-box" id="itemPasteBox" tabindex="0">
-                                <div>🖼️ Paste (Ctrl+V) or Drop Image Here</div>
-                                <div class="form-hint">Click here or select file below</div>
-                            </div>
-                            <div style="display:flex; gap:10px; margin-top:8px;">
-                                <input type="file" id="itemFilePicker" accept="image/*" style="display:none;">
-                                <button type="button" class="btn btn-sm" id="itemPickFileBtn">Choose Image File</button>
-                                <button type="button" class="btn btn-sm btn-danger" id="itemRemoveImageBtn" style="display:none;">Remove Image</button>
-                            </div>
-                            <div class="paste-preview-wrap" id="itemImagePreviewWrap" style="display:none;">
-                                <img id="itemImagePreviewImg" alt="Preview">
+                            <div class="item-image-row-2">
+                                <div class="item-image-left">
+                                    <div class="paste-box item-paste-compact" id="itemPasteBox" tabindex="0">
+                                        <div style="font-size:12.5px; font-weight:600;">🖼️ Paste (Ctrl+V) or Drop Image</div>
+                                        <div class="form-hint" style="margin-top:2px;">Click here or choose file below</div>
+                                    </div>
+                                    <div style="display:flex; gap:8px; margin-top:6px;">
+                                        <input type="file" id="itemFilePicker" accept="image/*" style="display:none;">
+                                        <button type="button" class="btn btn-sm" id="itemPickFileBtn">Choose Image File</button>
+                                        <button type="button" class="btn btn-sm btn-danger" id="itemRemoveImageBtn" style="display:none;">Remove Image</button>
+                                    </div>
+                                </div>
+                                <div class="paste-preview-wrap item-preview-compact" id="itemImagePreviewWrap" style="display:none;">
+                                    <img id="itemImagePreviewImg" alt="Preview">
+                                </div>
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label class="form-label" for="itemTextInput">Text / Prompt / Description</label>
-                            <textarea id="itemTextInput" class="form-textarea" placeholder="Paste or type description, video prompt, or text content..."></textarea>
+                            <textarea id="itemTextInput" class="form-textarea item-modal-textarea" rows="12" placeholder="Paste or type description, video prompt, or text content..."></textarea>
                         </div>
 
-                        <div class="form-group">
-                            <label class="form-label" for="itemTagsInput">Tags (comma-separated)</label>
-                            <input type="text" id="itemTagsInput" class="form-input" placeholder="macro, insect, nature">
-                        </div>
-
-                        <div class="form-group" style="display:flex; gap:24px; align-items:center; flex-wrap:wrap;">
-                            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                                <input type="checkbox" id="itemFavCheckbox">
-                                <span style="font-size:13.5px; font-weight:600;">⭐ Mark as Favorite</span>
-                            </label>
-                            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                                <input type="checkbox" id="itemDoneCheckbox">
-                                <span style="font-size:13.5px; font-weight:600;">✓ Mark as Done</span>
-                            </label>
+                        <div class="item-modal-bottom-row">
+                            <div class="form-group" style="flex:1; min-width:200px;">
+                                <label class="form-label" for="itemTagsInput">Tags (comma-separated)</label>
+                                <input type="text" id="itemTagsInput" class="form-input" placeholder="macro, insect, nature">
+                            </div>
+                            <div class="item-modal-flags">
+                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                                    <input type="checkbox" id="itemFavCheckbox">
+                                    <span style="font-size:13px; font-weight:600;">⭐ Favorite</span>
+                                </label>
+                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                                    <input type="checkbox" id="itemDoneCheckbox">
+                                    <span style="font-size:13px; font-weight:600;">✓ Done</span>
+                                </label>
+                            </div>
                         </div>
                     </div>
-                    <div class="modal-footer">
-                        <button class="btn" id="cancelItemModalBtn">Cancel</button>
-                        <button class="btn btn-primary" id="saveItemModalBtn">Save Item</button>
+                    <div class="modal-footer" style="padding:12px 20px;">
+                        <button class="btn btn-sm" id="cancelItemModalBtn">Cancel</button>
+                        <button class="btn btn-sm btn-primary" id="saveItemModalBtn">Save Item</button>
                     </div>
                 </div>
             </div>
